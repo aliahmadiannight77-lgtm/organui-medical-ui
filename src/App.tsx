@@ -1,0 +1,640 @@
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  Activity,
+  ArrowUpLeft,
+  AudioLines,
+  Bone,
+  BookOpen,
+  Bookmark,
+  Brain,
+  CircleDot,
+  Dna,
+  Eye,
+  Filter,
+  HeartPulse,
+  Languages,
+  Layers3,
+  Leaf,
+  LoaderCircle,
+  Microscope,
+  Move3D,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Stethoscope,
+  SunMoon,
+  Venus,
+  Wind,
+} from "lucide-react"
+import type { OrganModel } from "@/components/organ-viewer"
+import {
+  anatomyCatalog,
+  getAnatomyComponent,
+  getAnatomyModel,
+  type AnatomyEntry,
+} from "@/lib/anatomy"
+import {
+  getDirection,
+  getMessage,
+  localeOptions,
+  messages,
+  themes,
+  type Locale,
+  type MessageKey,
+  type Theme,
+} from "@/lib/i18n"
+
+const defaultLocale: Locale = "fa"
+const defaultTheme: Theme = "clinic"
+const localeStorageKey = "organui.locale"
+const themeStorageKey = "organui.theme"
+const favoriteStorageKey = "organui.favorites"
+const lastOrganStorageKey = "organui.lastOrgan"
+
+const heartLabels: Record<string, MessageKey> = {
+  "right-atrium": "rightAtrium",
+  "left-atrium": "leftAtrium",
+  "ventricular-wall": "ventricularWall",
+  "right-ventricle": "rightVentricle",
+  "left-ventricle": "leftVentricle",
+  "ascending-aorta": "ascendingAorta",
+  "aortic-arch": "aorticArch",
+  "pulmonary-trunk": "pulmonaryTrunk",
+  "superior-vena-cava": "superiorVenaCava",
+  "left-coronary": "leftCoronary",
+  "right-coronary": "rightCoronary",
+}
+
+const heartDescriptionLabels: Record<string, MessageKey> = {
+  "right-atrium": "descRightAtrium",
+  "left-atrium": "descLeftAtrium",
+  "ventricular-wall": "descVentricularWall",
+  "right-ventricle": "descRightVentricle",
+  "left-ventricle": "descLeftVentricle",
+  "ascending-aorta": "descAscendingAorta",
+  "aortic-arch": "descAorticArch",
+  "pulmonary-trunk": "descPulmonaryTrunk",
+  "superior-vena-cava": "descSuperiorVenaCava",
+  "left-coronary": "descLeftCoronary",
+  "right-coronary": "descRightCoronary",
+}
+
+const viewLabels: Record<string, MessageKey> = {
+  Anterior: "anterior",
+  Posterior: "posterior",
+  "Left lateral": "leftLateral",
+  "Right lateral": "rightLateral",
+  Superior: "superiorView",
+  Inferior: "inferiorView",
+}
+
+const categoryIcons = {
+  endocrine: Activity,
+  digestive: Leaf,
+  urinary: Layers3,
+  nervous: Brain,
+  circulatory: HeartPulse,
+  respiratory: Wind,
+  sensory: Eye,
+  musculoskeletal: Bone,
+  reproductive: Venus,
+  integumentary: Sparkles,
+  cellular: Dna,
+  immune: ShieldCheck,
+} as const
+
+function isLocale(value: string | null): value is Locale {
+  return value !== null && Object.hasOwn(messages, value)
+}
+
+function isTheme(value: string | null): value is Theme {
+  return value !== null && themes.some((theme) => theme === value)
+}
+
+function getStoredLocale(): Locale {
+  const stored = window.localStorage.getItem(localeStorageKey)
+  if (isLocale(stored)) return stored
+  const preferred = navigator.language.toLowerCase()
+  if (preferred.startsWith("fa")) return "fa"
+  if (preferred.startsWith("ar")) return "ar"
+  if (preferred.startsWith("zh")) return "zh"
+  return defaultLocale
+}
+
+function getStoredTheme(): Theme {
+  const stored = window.localStorage.getItem(themeStorageKey)
+  return isTheme(stored) ? stored : defaultTheme
+}
+
+function getStoredFavorites(): Set<string> {
+  const raw = window.localStorage.getItem(favoriteStorageKey)
+  if (!raw) return new Set()
+  const parsed: unknown = JSON.parse(raw)
+  if (!Array.isArray(parsed)) return new Set()
+  const ids = new Set<string>(anatomyCatalog.map(({ id }) => id))
+  return new Set(
+    parsed.filter(
+      (value): value is string => typeof value === "string" && ids.has(value),
+    ),
+  )
+}
+
+function getStoredOrgan(): AnatomyEntry {
+  const stored = window.localStorage.getItem(lastOrganStorageKey)
+  const organ = anatomyCatalog.find(({ id }) => id === stored)
+    ?? anatomyCatalog.find(({ id }) => id === "heart")
+  if (!organ) throw new Error("The OrganUI anatomy catalog does not include a heart model.")
+  return organ
+}
+
+function organViewerCopy(locale: Locale) {
+  const t = (key: MessageKey) => getMessage(locale, key)
+  return {
+    instructions: t("controlsHelp"),
+    loading: t("loading"),
+    retry: t("tryAgain"),
+    modelError: t("modelError"),
+    viewControls: t("viewLabel"),
+    viewLabel: t("viewLabel"),
+    customView: t("customView"),
+    zoomIn: t("zoomIn"),
+    zoomOut: t("zoomOut"),
+    resetView: t("resetView"),
+    modelCredit: t("credit"),
+    loadError: t("loadFailed"),
+    webglError: t("webglUnavailable"),
+    viewLabels: Object.fromEntries(
+      Object.entries(viewLabels).map(([name, key]) => [name, t(key)]),
+    ),
+  }
+}
+
+function App() {
+  const [locale, setLocale] = useState<Locale>(getStoredLocale)
+  const [theme, setTheme] = useState<Theme>(getStoredTheme)
+  const [favorites, setFavorites] = useState<Set<string>>(getStoredFavorites)
+  const [selectedOrgan, setSelectedOrgan] = useState<AnatomyEntry>(getStoredOrgan)
+  const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null)
+  const [search, setSearch] = useState("")
+  const [activeCategory, setActiveCategory] = useState("all")
+  const [showFavorites, setShowFavorites] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [modelState, setModelState] = useState<{
+    id: AnatomyEntry["id"]
+    attempt: number
+    model?: OrganModel
+    error?: string
+  } | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  const direction = getDirection(locale)
+  const t = useCallback((key: MessageKey) => getMessage(locale, key), [locale])
+  const formatNumber = useMemo(
+    () => new Intl.NumberFormat(locale).format,
+    [locale],
+  )
+  const ActiveOrgan = getAnatomyComponent(selectedOrgan)
+  const copy = useMemo(() => organViewerCopy(locale), [locale])
+
+  useEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : locale
+    document.documentElement.dir = direction
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem(localeStorageKey, locale)
+  }, [direction, locale, theme])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem(themeStorageKey, theme)
+  }, [theme])
+
+  useEffect(() => {
+    let active = true
+    window.localStorage.setItem(lastOrganStorageKey, selectedOrgan.id)
+    getAnatomyModel(selectedOrgan)
+      .then((model) => {
+        if (active) {
+          setModelState({ id: selectedOrgan.id, attempt: loadAttempt, model })
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setModelState({
+            id: selectedOrgan.id,
+            attempt: loadAttempt,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [loadAttempt, selectedOrgan])
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey) {
+        const target = event.target as HTMLElement | null
+        if (
+          target?.tagName !== "INPUT" &&
+          target?.tagName !== "TEXTAREA" &&
+          !target?.isContentEditable
+        ) {
+          event.preventDefault()
+          searchRef.current?.focus()
+        }
+      }
+      if (event.key === "Escape" && search) {
+        setSearch("")
+        searchRef.current?.blur()
+      }
+    }
+    window.addEventListener("keydown", handleShortcut)
+    return () => window.removeEventListener("keydown", handleShortcut)
+  }, [search])
+
+  const filteredOrgans = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase(locale)
+    return anatomyCatalog.filter((entry) => {
+      const matchesSearch =
+        !query ||
+        entry.name[locale].toLocaleLowerCase(locale).includes(query) ||
+        entry.name.en.toLocaleLowerCase("en").includes(query) ||
+        entry.description[locale].toLocaleLowerCase(locale).includes(query) ||
+        entry.id.includes(query)
+      const matchesCategory =
+        activeCategory === "all" || entry.category === activeCategory
+      const matchesFavorites = !showFavorites || favorites.has(entry.id)
+      return matchesSearch && matchesCategory && matchesFavorites
+    })
+  }, [activeCategory, favorites, locale, search, showFavorites])
+
+  const currentModelState =
+    modelState?.id === selectedOrgan.id && modelState.attempt === loadAttempt
+      ? modelState
+      : null
+  const organModel = currentModelState?.model ?? null
+  const modelError = currentModelState?.error ?? null
+  const structure = organModel?.structures.find(
+    ({ id }) => id === selectedStructureId,
+  )
+  const structureIndex =
+    organModel?.structures.findIndex(({ id }) => id === selectedStructureId) ?? -1
+  const structureLabelKey = selectedOrgan.id === "heart" && structure
+    ? heartLabels[structure.id]
+    : undefined
+  const localizedStructureName = structure
+    ? structureLabelKey
+      ? t(structureLabelKey)
+      : `${t("localizedPart")} ${structureIndex + 1}`
+    : null
+  const structureDescriptionKey =
+    selectedOrgan.id === "heart" && structure
+      ? heartDescriptionLabels[structure.id]
+      : undefined
+  const categories = [...new Set(anatomyCatalog.map(({ category }) => category))]
+  const favoriteCount = favorites.size
+
+  const selectOrgan = (entry: AnatomyEntry) => {
+    setSelectedOrgan(entry)
+    setSelectedStructureId(null)
+  }
+
+  const toggleFavorite = (id: string) => {
+    setFavorites((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      window.localStorage.setItem(favoriteStorageKey, JSON.stringify([...next]))
+      return next
+    })
+  }
+
+  return (
+    <div className="app-shell" dir={direction}>
+      <aside className="sidebar">
+        <a className="brand" href="#top" aria-label="OrganUI">
+          <span className="brand-mark"><HeartPulse size={22} /></span>
+          <span className="brand-copy">
+            <strong>OrganUI</strong>
+            <small>{t("design")}</small>
+          </span>
+        </a>
+
+        <div className="sidebar-label">{t("workspaceLabel")}</div>
+        <a className="sidebar-link is-active" href="#anatomy">
+          <Activity size={18} />
+          <span>{t("anatomy")}</span>
+          <span className="live-dot" aria-label="Active" />
+        </a>
+        <a className="sidebar-link" href="https://organui.com/docs/components/organs" target="_blank" rel="noreferrer">
+          <HeartPulse size={18} />
+          <span>{t("organsLink")}</span>
+          <ArrowUpLeft className="external-icon" size={14} />
+        </a>
+
+        <div className="sidebar-divider" />
+        <div className="sidebar-label">{t("resources")}</div>
+        <a className="sidebar-link" href="https://organui.com/docs" target="_blank" rel="noreferrer">
+          <BookOpen size={18} />
+          <span>{t("docs")}</span>
+          <ArrowUpLeft className="external-icon" size={14} />
+        </a>
+
+        <div className="sidebar-note">
+          <span className="note-icon"><Sparkles size={16} /></span>
+          <strong>{t("componentsTitle")}</strong>
+          <p>{t("componentsBody")}</p>
+          <a href="https://organui.com" target="_blank" rel="noreferrer">
+            {t("visitOrganUI")} <ArrowUpLeft size={14} />
+          </a>
+        </div>
+
+        <div className="sidebar-bottom">
+          <span className="status-indicator" />
+          <span>{t("noPatientData")}</span>
+        </div>
+      </aside>
+
+      <main className="main-area" id="top">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>{t("workspace")}</span>
+            <span className="crumb-separator">/</span>
+            <strong>{t("anatomy")}</strong>
+          </div>
+          <div className="topbar-actions">
+            <label className="search-box">
+              <Search size={16} />
+              <input
+                ref={searchRef}
+                aria-label={t("searchPlaceholder")}
+                placeholder={t("searchPlaceholder")}
+                value={search}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+              />
+              <kbd>/</kbd>
+            </label>
+            <label className="toolbar-select">
+              <Languages size={15} aria-hidden="true" />
+              <span className="sr-only">{t("languageLabel")}</span>
+              <select
+                aria-label={t("languageLabel")}
+                value={locale}
+                onChange={(event) => setLocale(event.currentTarget.value as Locale)}
+              >
+                {localeOptions.map(({ value, label }) => (
+                  <option value={value} key={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="toolbar-select theme-select">
+              <SunMoon size={15} aria-hidden="true" />
+              <span className="sr-only">{t("themeLabel")}</span>
+              <select
+                aria-label={t("themeLabel")}
+                value={theme}
+                onChange={(event) => setTheme(event.currentTarget.value as Theme)}
+              >
+                {themes.map((value) => (
+                  <option value={value} key={value}>{t(`theme_${value}` as MessageKey)}</option>
+                ))}
+              </select>
+            </label>
+            <a className="docs-button" href="https://organui.com/docs" target="_blank" rel="noreferrer">
+              <BookOpen size={15} /> {t("docs")}
+            </a>
+          </div>
+        </header>
+
+        <div className="page-content">
+          <section className="page-heading">
+            <div>
+              <div className="eyebrow"><span className="eyebrow-line" /> {t("catalog")}</div>
+              <h1>{t("heading")}</h1>
+              <p>{t("subheading")}</p>
+            </div>
+            <div className="educational-tag"><ShieldCheck size={16} /> {t("educational")}</div>
+          </section>
+
+          <section className="metric-grid" aria-label={t("categories")}>
+            <article className="metric-card">
+              <span className="metric-icon rose"><Layers3 size={18} /></span>
+              <div>
+                <span className="metric-label">{t("organs")}</span>
+                <strong>{formatNumber(44)} <small>{t("models")}</small></strong>
+              </div>
+            </article>
+            <article className="metric-card">
+              <span className="metric-icon teal"><Filter size={18} /></span>
+              <div>
+                <span className="metric-label">{t("categories")}</span>
+                <strong>{formatNumber(categories.length)} <small>{t("categories")}</small></strong>
+              </div>
+            </article>
+            <article className="metric-card">
+              <span className="metric-icon violet"><Bookmark size={18} /></span>
+              <div>
+                <span className="metric-label">{t("selectedOrgans")}</span>
+                <strong>{formatNumber(favoriteCount)} <small>{t("favorites")}</small></strong>
+              </div>
+            </article>
+          </section>
+
+          <section className="workspace-grid" id="anatomy">
+            <aside className="panel catalog-panel">
+              <div className="panel-heading">
+                <div>
+                  <div className="panel-kicker">{t("modelHeading")}</div>
+                  <h2>{t("anatomicalPanel")}</h2>
+                </div>
+                <span className="count-badge">{formatNumber(filteredOrgans.length)}</span>
+              </div>
+              <div className="catalog-filters">
+                <select
+                  className="category-select"
+                  aria-label={t("categories")}
+                  value={activeCategory}
+                  onChange={(event) => setActiveCategory(event.currentTarget.value)}
+                >
+                  <option value="all">{t("allCategories")}</option>
+                  {categories.map((category) => (
+                    <option value={category} key={category}>
+                      {t(`category_${category}` as MessageKey)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className={`favorite-filter${showFavorites ? " is-active" : ""}`}
+                  type="button"
+                  aria-pressed={showFavorites}
+                  onClick={() => setShowFavorites((active) => !active)}
+                >
+                  <Bookmark size={14} />
+                  {t("favorites")}
+                  {favoriteCount > 0 && <span>{formatNumber(favoriteCount)}</span>}
+                </button>
+              </div>
+              <div className="organ-list" role="listbox" aria-label={t("anatomicalPanel")}>
+                {filteredOrgans.map((entry) => {
+                  const Icon = categoryIcons[entry.category]
+                  const selected = entry.id === selectedOrgan.id
+                  const favorite = favorites.has(entry.id)
+                  return (
+                    <div className={`organ-row-wrap${selected ? " is-selected" : ""}`} key={entry.id}>
+                      <button
+                        className="organ-row"
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => selectOrgan(entry)}
+                      >
+                        <span className="organ-row-icon"><Icon size={16} aria-hidden="true" /></span>
+                        <span className="organ-row-copy">
+                          <strong>{entry.name[locale]}</strong>
+                          <small>{t(`category_${entry.category}` as MessageKey)}</small>
+                        </span>
+                      </button>
+                      <button
+                        className={`organ-favorite${favorite ? " is-favorite" : ""}`}
+                        type="button"
+                        aria-label={favorite ? t("unfavorite") : t("favorite")}
+                        title={favorite ? t("unfavorite") : t("favorite")}
+                        aria-pressed={favorite}
+                        onClick={() => toggleFavorite(entry.id)}
+                      >
+                        <Bookmark size={14} fill={favorite ? "currentColor" : "none"} />
+                      </button>
+                    </div>
+                  )
+                })}
+                {filteredOrgans.length === 0 && (
+                  <div className="empty-state">
+                    <Search size={18} />
+                    <p>{showFavorites && favorites.size === 0 ? t("noFavorites") : t("noMatches")}</p>
+                  </div>
+                )}
+              </div>
+              <div className="catalog-footer">
+                <span><CircleDot size={12} /> {t("resultCount")}</span>
+                <strong>{formatNumber(filteredOrgans.length)} / {formatNumber(44)}</strong>
+              </div>
+            </aside>
+
+            <article className="panel viewer-panel">
+              <div className="panel-heading">
+                <div>
+                  <div className="panel-kicker">{t("modelHeading")}</div>
+                  <h2>{selectedOrgan.name[locale]}</h2>
+                </div>
+                <span className="model-chip"><span /> {t("interactive3D")}</span>
+              </div>
+              {modelError ? (
+                <div className="model-load-error" role="alert">
+                  <Stethoscope size={22} />
+                  <strong>{t("modelError")}</strong>
+                  <p>{modelError}</p>
+                  <button className="retry-button" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                    {t("tryAgain")}
+                  </button>
+                </div>
+              ) : (
+                <Suspense
+                  fallback={
+                    <div className="organ-loading" role="status">
+                      <LoaderCircle size={23} className="loading-spinner" />
+                      <span>{t("loading")}</span>
+                    </div>
+                  }
+                >
+                  <ActiveOrgan
+                    className="organ-stage"
+                    selectedId={selectedStructureId}
+                    onSelectionChange={setSelectedStructureId}
+                    label={`${t("modelHeading")} · ${selectedOrgan.name[locale]}`}
+                    translations={copy}
+                    controls
+                    attribution
+                  />
+                </Suspense>
+              )}
+              <div className="viewer-caption">
+                <Move3D size={15} />
+                <span>{t("controlsHelp")}</span>
+              </div>
+            </article>
+
+            <aside className="panel details-panel">
+              <div className="panel-heading details-heading">
+                <div>
+                  <div className="panel-kicker">{t("anatomyGuide")}</div>
+                  <h2>{selectedOrgan.name[locale]}</h2>
+                </div>
+                <span className="count-badge">{formatNumber(organModel?.structures.length ?? 0)}</span>
+              </div>
+
+              <div className="selected-organ-card">
+                <span className="selected-icon"><HeartPulse size={18} /></span>
+                <div>
+                  <span className="selected-label">{t("selection")}</span>
+                  <strong>{selectedOrgan.name[locale]}</strong>
+                  <p>{selectedOrgan.description[locale]}</p>
+                </div>
+              </div>
+
+              <div className="structure-section">
+                <div className="structure-section-heading">
+                  <span>{t("structures")}</span>
+                  <span>{formatNumber(organModel?.structures.length ?? 0)}</span>
+                </div>
+                {structure && localizedStructureName ? (
+                  <div className="selected-structure-card" aria-live="polite">
+                    <span className="structure-color" style={{ backgroundColor: structure.color }} />
+                    <div>
+                      <span className="selected-label">{t("selectedStructure")}</span>
+                      <strong>{localizedStructureName}</strong>
+                      {structureDescriptionKey && (
+                        <p>{t(structureDescriptionKey)}</p>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="structure-empty">
+                    <Microscope size={18} />
+                    <p>{organModel && organModel.structures.length > 0
+                      ? t("chooseStructure")
+                      : organModel
+                        ? t("noStructure")
+                        : t("loading")}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="study-tip">
+                <span><AudioLines size={15} /></span>
+                <div>
+                  <strong>{t("studyTip")}</strong>
+                  <p>{t("studyTipBody")}</p>
+                </div>
+              </div>
+              <a className="source-link" href="https://organui.com/docs/licences" target="_blank" rel="noreferrer">
+                {t("license")} <ArrowUpLeft size={14} />
+              </a>
+            </aside>
+          </section>
+
+          <footer className="disclaimer">
+            <ShieldCheck size={17} />
+            <p>{t("disclaimer")}</p>
+            <a href="https://organui.com/docs/licences" target="_blank" rel="noreferrer">
+              {t("license")} <ArrowUpLeft size={14} />
+            </a>
+          </footer>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+export default App
