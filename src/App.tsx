@@ -19,10 +19,12 @@ import {
   Microscope,
   Move3D,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Stethoscope,
   SunMoon,
+  Shuffle,
   Venus,
   Wind,
 } from "lucide-react"
@@ -140,7 +142,8 @@ function getStoredFavorites(): Set<string> {
 }
 
 function getStoredOrgan(): AnatomyEntry {
-  const stored = window.localStorage.getItem(lastOrganStorageKey)
+  const requested = new URLSearchParams(window.location.search).get("organ")
+  const stored = requested ?? window.localStorage.getItem(lastOrganStorageKey)
   const organ = anatomyCatalog.find(({ id }) => id === stored)
     ?? anatomyCatalog.find(({ id }) => id === "heart")
   if (!organ) throw new Error("The OrganUI anatomy catalog does not include a heart model.")
@@ -174,7 +177,9 @@ function App() {
   const [theme, setTheme] = useState<Theme>(getStoredTheme)
   const [favorites, setFavorites] = useState<Set<string>>(getStoredFavorites)
   const [selectedOrgan, setSelectedOrgan] = useState<AnatomyEntry>(getStoredOrgan)
+  const initialOrgan = useRef(selectedOrgan)
   const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null)
+  const [shareStatus, setShareStatus] = useState<"shareCopied" | "shareFailed" | null>(null)
   const [search, setSearch] = useState("")
   const [activeCategory, setActiveCategory] = useState("all")
   const [showFavorites, setShowFavorites] = useState(false)
@@ -253,6 +258,21 @@ function App() {
     return () => window.removeEventListener("keydown", handleShortcut)
   }, [search])
 
+  useEffect(() => {
+    const handlePopState = () => {
+      const requested = new URLSearchParams(window.location.search).get("organ")
+      const organ = requested
+        ? anatomyCatalog.find(({ id }) => id === requested)
+        : initialOrgan.current
+      if (organ) {
+        setSelectedOrgan(organ)
+        setSelectedStructureId(null)
+      }
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [])
+
   const filteredOrgans = useMemo(() => {
     const query = search.trim().toLocaleLowerCase(locale)
     return anatomyCatalog.filter((entry) => {
@@ -296,8 +316,31 @@ function App() {
   const favoriteCount = favorites.size
 
   const selectOrgan = (entry: AnatomyEntry) => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get("organ") !== entry.id) {
+      url.searchParams.set("organ", entry.id)
+      window.history.pushState({ organ: entry.id }, "", url)
+    }
     setSelectedOrgan(entry)
     setSelectedStructureId(null)
+  }
+
+  const selectRandomOrgan = () => {
+    const choices = anatomyCatalog.filter(({ id }) => id !== selectedOrgan.id)
+    const choice = choices[Math.floor(Math.random() * choices.length)]
+    if (!choice) throw new Error("The OrganUI anatomy catalog has no alternate model.")
+    selectOrgan(choice)
+  }
+
+  const copyOrganLink = async () => {
+    const url = new URL(window.location.href)
+    url.searchParams.set("organ", selectedOrgan.id)
+    try {
+      await navigator.clipboard.writeText(url.toString())
+      setShareStatus("shareCopied")
+    } catch {
+      setShareStatus("shareFailed")
+    }
   }
 
   const toggleFavorite = (id: string) => {
@@ -527,7 +570,23 @@ function App() {
                   <div className="panel-kicker">{t("modelHeading")}</div>
                   <h2>{selectedOrgan.name[locale]}</h2>
                 </div>
-                <span className="model-chip"><span /> {t("interactive3D")}</span>
+                <div className="viewer-actions">
+                  <div className="viewer-actions-top">
+                    <button
+                      className="share-organ-button"
+                      type="button"
+                      aria-label={t("shareOrgan")}
+                      title={t("shareOrgan")}
+                      onClick={() => void copyOrganLink()}
+                    >
+                      <Share2 size={14} />
+                    </button>
+                    <span className="model-chip"><span /> {t("interactive3D")}</span>
+                  </div>
+                  <span className="share-status" aria-live="polite">
+                    {shareStatus ? t(shareStatus) : ""}
+                  </span>
+                </div>
               </div>
               {modelError ? (
                 <div className="model-load-error" role="alert">
@@ -579,6 +638,11 @@ function App() {
                   <span className="selected-label">{t("selection")}</span>
                   <strong>{selectedOrgan.name[locale]}</strong>
                   <p>{selectedOrgan.description[locale]}</p>
+                  <div className="selected-organ-actions">
+                    <button className="random-organ-button" type="button" onClick={selectRandomOrgan}>
+                      <Shuffle size={13} /> {t("randomOrgan")}
+                    </button>
+                  </div>
                 </div>
               </div>
 
