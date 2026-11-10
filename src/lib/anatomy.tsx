@@ -91,11 +91,10 @@ function modelLoader(id: AnatomyId, exportName: string) {
   }
   return () =>
     importer().then((module) => {
-      const Organ = module[exportName]
-      if (!Organ) {
+      if (!module[exportName]) {
         throw new Error(`Missing ${exportName} export from ${path}`)
       }
-      return { default: Organ }
+      return module
     })
 }
 
