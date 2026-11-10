@@ -15,6 +15,8 @@ Explore **all 44 anatomical 3D models in the OrganUI registry** in a polished, m
 - **12 persistent themes** — Clinic, Ocean, Forest, Rose, Violet, Amber, Midnight, Slate, Mint, Coral, High contrast and Graphite.
 - **Search and filters** — look up a model by its translated name, English name, description or registry ID; filter by system and favourites.
 - **Interactive anatomy** — rotate, zoom, switch views, select individual structures, and view translated heart anatomy labels.
+- **Structure guide** — browse every structure for the selected organ, read its available description, and select it from the guide to highlight it in the model.
+- **Refined pickers** — choose languages from a compact multilingual panel and preview all 12 themes in a color-swatch palette.
 - **Model discovery and sharing** — explore a random organ or share a direct link that opens a specific model.
 - **Local preferences** — language, theme, last selected model and favourites stay in the browser; the app sends no analytics or patient data.
 - Keyboard search shortcut (`/`), responsive layout, and reduced-motion support.

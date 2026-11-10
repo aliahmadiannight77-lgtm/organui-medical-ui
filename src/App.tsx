@@ -7,6 +7,8 @@ import {
   BookOpen,
   Bookmark,
   Brain,
+  Check,
+  ChevronDown,
   CircleDot,
   Dna,
   Eye,
@@ -18,12 +20,12 @@ import {
   LoaderCircle,
   Microscope,
   Move3D,
+  Palette,
   Search,
   Share2,
   ShieldCheck,
   Sparkles,
   Stethoscope,
-  SunMoon,
   Shuffle,
   Venus,
   Wind,
@@ -52,6 +54,20 @@ const localeStorageKey = "organui.locale"
 const themeStorageKey = "organui.theme"
 const favoriteStorageKey = "organui.favorites"
 const lastOrganStorageKey = "organui.lastOrgan"
+const themeSwatches: Record<Theme, string> = {
+  clinic: "#176f68",
+  ocean: "#147fa2",
+  forest: "#3d8157",
+  rose: "#a84d75",
+  violet: "#725ba8",
+  amber: "#9b6b18",
+  midnight: "#52b7a3",
+  slate: "#8aa7d8",
+  mint: "#23836a",
+  coral: "#c65e49",
+  contrast: "#ffff00",
+  graphite: "#b69af2",
+}
 
 const heartLabels: Record<string, MessageKey> = {
   "right-atrium": "rightAtrium",
@@ -183,6 +199,7 @@ function App() {
   const [search, setSearch] = useState("")
   const [activeCategory, setActiveCategory] = useState("all")
   const [showFavorites, setShowFavorites] = useState(false)
+  const [openSettings, setOpenSettings] = useState<"language" | "theme" | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [modelState, setModelState] = useState<{
     id: AnatomyEntry["id"]
@@ -191,6 +208,7 @@ function App() {
     error?: string
   } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const settingsRef = useRef<HTMLDivElement>(null)
 
   const direction = getDirection(locale)
   const t = useCallback((key: MessageKey) => getMessage(locale, key), [locale])
@@ -253,10 +271,24 @@ function App() {
         setSearch("")
         searchRef.current?.blur()
       }
+      if (event.key === "Escape") setOpenSettings(null)
     }
     window.addEventListener("keydown", handleShortcut)
     return () => window.removeEventListener("keydown", handleShortcut)
   }, [search])
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !settingsRef.current?.contains(event.target)
+      ) {
+        setOpenSettings(null)
+      }
+    }
+    document.addEventListener("pointerdown", handlePointerDown)
+    return () => document.removeEventListener("pointerdown", handlePointerDown)
+  }, [])
 
   useEffect(() => {
     const handlePopState = () => {
@@ -298,15 +330,13 @@ function App() {
   const structure = organModel?.structures.find(
     ({ id }) => id === selectedStructureId,
   )
-  const structureIndex =
-    organModel?.structures.findIndex(({ id }) => id === selectedStructureId) ?? -1
   const structureLabelKey = selectedOrgan.id === "heart" && structure
     ? heartLabels[structure.id]
     : undefined
   const localizedStructureName = structure
     ? structureLabelKey
       ? t(structureLabelKey)
-      : `${t("localizedPart")} ${structureIndex + 1}`
+      : structure.label
     : null
   const structureDescriptionKey =
     selectedOrgan.id === "heart" && structure
@@ -418,32 +448,92 @@ function App() {
               />
               <kbd>/</kbd>
             </label>
-            <label className="toolbar-select">
-              <Languages size={15} aria-hidden="true" />
-              <span className="sr-only">{t("languageLabel")}</span>
-              <select
-                aria-label={t("languageLabel")}
-                value={locale}
-                onChange={(event) => setLocale(event.currentTarget.value as Locale)}
-              >
-                {localeOptions.map(({ value, label }) => (
-                  <option value={value} key={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="toolbar-select theme-select">
-              <SunMoon size={15} aria-hidden="true" />
-              <span className="sr-only">{t("themeLabel")}</span>
-              <select
-                aria-label={t("themeLabel")}
-                value={theme}
-                onChange={(event) => setTheme(event.currentTarget.value as Theme)}
-              >
-                {themes.map((value) => (
-                  <option value={value} key={value}>{t(`theme_${value}` as MessageKey)}</option>
-                ))}
-              </select>
-            </label>
+            <div className="toolbar-settings" ref={settingsRef}>
+              <div className="toolbar-popover-anchor">
+                <button
+                  className={`toolbar-setting-button${openSettings === "language" ? " is-open" : ""}`}
+                  type="button"
+                  aria-label={t("languageLabel")}
+                  aria-haspopup="dialog"
+                  aria-expanded={openSettings === "language"}
+                  aria-controls="language-picker"
+                  onClick={() => setOpenSettings((open) => open === "language" ? null : "language")}
+                >
+                  <Languages size={15} aria-hidden="true" />
+                  <span>{t("languageLabel")}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+                {openSettings === "language" && (
+                  <div className="settings-popover language-popover" id="language-picker" role="dialog" aria-label={t("languageLabel")}>
+                    <div className="settings-popover-heading">
+                      <strong>{t("languageLabel")}</strong>
+                      <span>{t("languagePickerDescription")}</span>
+                    </div>
+                    <div className="language-options" role="listbox" aria-label={t("languageLabel")}>
+                      {localeOptions.map(({ value, label }) => (
+                        <button
+                          className={`language-option${locale === value ? " is-selected" : ""}`}
+                          type="button"
+                          role="option"
+                          aria-selected={locale === value}
+                          key={value}
+                          onClick={() => {
+                            setLocale(value)
+                            setOpenSettings(null)
+                          }}
+                        >
+                          <span className={`language-code language-code-${value}`}>{value.toUpperCase()}</span>
+                          <strong lang={value === "zh" ? "zh-CN" : value} dir="auto">{label}</strong>
+                          {locale === value && <Check size={16} aria-hidden="true" />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="toolbar-popover-anchor">
+                <button
+                  className={`toolbar-setting-button${openSettings === "theme" ? " is-open" : ""}`}
+                  type="button"
+                  aria-label={t("themeLabel")}
+                  aria-haspopup="dialog"
+                  aria-expanded={openSettings === "theme"}
+                  aria-controls="theme-picker"
+                  onClick={() => setOpenSettings((open) => open === "theme" ? null : "theme")}
+                >
+                  <Palette size={15} aria-hidden="true" />
+                  <span>{t(`theme_${theme}` as MessageKey)}</span>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </button>
+                {openSettings === "theme" && (
+                  <div className="settings-popover theme-popover" id="theme-picker" role="dialog" aria-label={t("themeLabel")}>
+                    <div className="settings-popover-heading">
+                      <strong>{t("themeLabel")}</strong>
+                      <span>{t("themePickerDescription")}</span>
+                    </div>
+                    <div className="theme-options" role="listbox" aria-label={t("themeLabel")}>
+                      {themes.map((value) => (
+                        <button
+                          className={`theme-option${theme === value ? " is-selected" : ""}`}
+                          type="button"
+                          role="option"
+                          aria-selected={theme === value}
+                          key={value}
+                          onClick={() => {
+                            setTheme(value)
+                            setOpenSettings(null)
+                          }}
+                        >
+                          <span className="theme-swatch" style={{ backgroundColor: themeSwatches[value] }} />
+                          <span className="theme-option-name">{t(`theme_${value}` as MessageKey)}</span>
+                          {theme === value && <Check size={15} aria-hidden="true" />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
             <a className="docs-button" href="https://organui.com/docs" target="_blank" rel="noreferrer">
               <BookOpen size={15} /> {t("docs")}
             </a>
@@ -656,10 +746,12 @@ function App() {
                     <span className="structure-color" style={{ backgroundColor: structure.color }} />
                     <div>
                       <span className="selected-label">{t("selectedStructure")}</span>
-                      <strong>{localizedStructureName}</strong>
-                      {structureDescriptionKey && (
-                        <p>{t(structureDescriptionKey)}</p>
-                      )}
+                      <strong dir="auto">{localizedStructureName}</strong>
+                      {structure.group && <span className="structure-group">{structure.group}</span>}
+                      <p dir="auto">{structureDescriptionKey
+                        ? t(structureDescriptionKey)
+                        : structure.description ?? t("noStructureDescription")}
+                      </p>
                     </div>
                   </div>
                 ) : (
@@ -671,6 +763,40 @@ function App() {
                         ? t("noStructure")
                         : t("loading")}
                     </p>
+                  </div>
+                )}
+                {organModel && organModel.structures.length > 0 && (
+                  <div className="structure-list" role="list" aria-label={t("structures")}>
+                    {organModel.structures.map((item, index) => {
+                      const itemLabelKey = selectedOrgan.id === "heart"
+                        ? heartLabels[item.id]
+                        : undefined
+                      const itemDescriptionKey = selectedOrgan.id === "heart"
+                        ? heartDescriptionLabels[item.id]
+                        : undefined
+                      const itemName = itemLabelKey ? t(itemLabelKey) : item.label
+                      return (
+                        <button
+                          className={`structure-list-item${item.id === selectedStructureId ? " is-selected" : ""}`}
+                          type="button"
+                          aria-pressed={item.id === selectedStructureId}
+                          key={item.id}
+                          onClick={() => setSelectedStructureId(item.id)}
+                        >
+                          <span className="structure-list-topline">
+                            <span className="structure-list-color" style={{ backgroundColor: item.color }} />
+                            <strong dir="auto">{itemName}</strong>
+                            <span className="structure-list-index">{formatNumber(index + 1)}</span>
+                          </span>
+                          <span className="structure-list-group" dir="auto">{item.group}</span>
+                          <span className="structure-list-description" dir="auto">
+                            {itemDescriptionKey
+                              ? t(itemDescriptionKey)
+                              : item.description ?? t("noStructureDescription")}
+                          </span>
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
               </div>
