@@ -34,9 +34,14 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare Pages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
     steps:
       - name: Check Cloudflare credentials
         id: cloudflare
@@ -68,8 +73,9 @@ jobs:
 
       - name: Deploy when Cloudflare credentials are configured
         if: steps.cloudflare.outputs.configured == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=organui-medical-ui --branch=main
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
