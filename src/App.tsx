@@ -28,6 +28,8 @@ import {
   Sparkles,
   Stethoscope,
   Shuffle,
+  Download,
+  X,
   Venus,
   Wind,
 } from "lucide-react"
@@ -261,6 +263,8 @@ function App() {
   const [showFavorites, setShowFavorites] = useState(false)
   const [openSettings, setOpenSettings] = useState<"language" | "theme" | null>(null)
   const [updateUrl, setUpdateUrl] = useState<string | null>(null)
+  const [updateDismissed, setUpdateDismissed] = useState(false)
+  const [latestVersion, setLatestVersion] = useState<string | null>(null)
   const [updateDownloading, setUpdateDownloading] = useState(false)
   const [updatePermissionRequired, setUpdatePermissionRequired] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -332,8 +336,10 @@ function App() {
         const apk = release.assets.find(({ name }) => name === "app-debug.apk")
         if (!apk || !isNewerVersion(versionFromTag(version), versionFromTag(release.tag_name))) {
           setUpdateUrl(null)
+          setLatestVersion(null)
           return
         }
+        setLatestVersion(release.tag_name.replace(/^android-v/, "").replace(/^v/, ""))
         setUpdateUrl(apk.browser_download_url)
       } catch {
         if (active) setUpdateUrl(null)
@@ -342,9 +348,18 @@ function App() {
 
     void checkForUpdate()
     const interval = window.setInterval(checkForUpdate, 60 * 1000)
+    const onAppVisible = () => {
+      if (document.visibilityState !== "visible") return
+      setUpdateDismissed(false)
+      void checkForUpdate()
+    }
+    document.addEventListener("visibilitychange", onAppVisible)
+    window.addEventListener("focus", onAppVisible)
     return () => {
       active = false
       window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onAppVisible)
+      window.removeEventListener("focus", onAppVisible)
     }
   }, [])
 
@@ -988,16 +1003,19 @@ function App() {
           </footer>
         </div>
       </main>
-      {updateUrl && (
-        <div className="update-banner" role="status" dir={direction}>
-          <span>
-            {updatePermissionRequired
-              ? t("updatePermission")
-              : updateDownloading
-                ? t("updateDownloading")
-                : t("updateAvailable")}
-          </span>
+      {updateUrl && !updateDismissed && (
+        <div className="update-banner" role="dialog" aria-live="polite" dir={direction}>
+          <button className="update-close" type="button" aria-label={t("updateLater")} onClick={() => setUpdateDismissed(true)}>
+            <X size={15} />
+          </button>
+          <div className="update-icon" aria-hidden="true"><Download size={21} /></div>
+          <div className="update-copy">
+            <span className="update-kicker">{t("updateAvailable")}</span>
+            <strong>{t("updateTitle").replace("{version}", latestVersion ?? "")}</strong>
+            <p>{updatePermissionRequired ? t("updatePermission") : t("updateDescription")}</p>
+          </div>
           <button
+            className="update-action"
             type="button"
             disabled={updateDownloading}
             onClick={async () => {
@@ -1011,7 +1029,7 @@ function App() {
               }
             }}
           >
-            {t("updateInstall")}
+            {updateDownloading ? t("updateDownloading") : t("updateInstall")}
           </button>
         </div>
       )}

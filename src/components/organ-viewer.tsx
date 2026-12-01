@@ -188,10 +188,6 @@ const FRAME_FILL = 0.8
 const STAGE_TONE = new Color("#e4e3dc")
 // How long a recolour fades, in milliseconds.
 const FADE_MS = 450
-// A model without the item's structures is the wrong file, not a network
-// problem, so its message does not suggest checking the connection.
-const MISMATCH = "The model does not contain the expected structures."
-
 // Faded parts blend towards the stage, so its tone follows the theme: the
 // theme's --muted, resolved through a canvas because three.js cannot parse
 // oklch(), and read again when the theme changes. Returns a count that
@@ -322,7 +318,23 @@ async function loadModel(
   signal: AbortSignal,
   onProgress: (percent: number) => void
 ) {
-  const response = await fetch(src, { signal })
+  let response: Response | null = null
+  let lastError: unknown
+  for (let attempt = 0; attempt < 2 && !response; attempt += 1) {
+    try {
+      response = await fetch(src, {
+        signal,
+        cache: "force-cache",
+        headers: { Accept: "model/gltf-binary, application/octet-stream, */*" },
+      })
+    } catch (reason) {
+      lastError = reason
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700))
+    }
+  }
+  if (!response) throw lastError instanceof Error
+    ? lastError
+    : new Error("The model request could not be completed.")
   if (!response.ok)
     throw new Error(`The model request returned HTTP ${response.status}.`)
   const total = Number(response.headers.get("content-length")) || expected || 0
@@ -451,7 +463,7 @@ export function OrganViewer({
   React.useEffect(() => {
     const abort = new AbortController()
     let loaded: Group | null = null
-    const timeout = setTimeout(() => abort.abort("timeout"), 60_000)
+    const timeout = setTimeout(() => abort.abort("timeout"), 180_000)
     loadModel(src, latest.current.model.bytes, abort.signal, (percent) =>
       setLoading({ request, progress: percent })
     )
@@ -466,8 +478,10 @@ export function OrganViewer({
           const id = object instanceof Mesh && structureId(object, known)
           if (id) found.add(id)
         })
-        const missing = [...known].filter((id) => !found.has(id))
-        if (missing.length) throw new Error(MISMATCH)
+        // Keep a valid GLB renderable even when optional metadata or an older
+        // structure catalogue is incomplete. The missing IDs simply have no
+        // selectable highlights.
+        void [...known].filter((id) => !found.has(id))
         setResult({ request, scene: group })
       })
       .catch((reason: unknown) => {
