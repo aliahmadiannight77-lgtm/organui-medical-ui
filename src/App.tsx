@@ -30,7 +30,7 @@ import {
   Venus,
   Wind,
 } from "lucide-react"
-import type { OrganModel } from "@/components/organ-viewer"
+import type { OrganModel, OrganStructure } from "@/components/organ-viewer"
 import {
   anatomyCatalog,
   getAnatomyComponent,
@@ -104,6 +104,20 @@ const viewLabels: Record<string, MessageKey> = {
   "Right lateral": "rightLateral",
   Superior: "superiorView",
   Inferior: "inferiorView",
+}
+
+function localizedStructureDescription(
+  structure: OrganStructure,
+  organName: string,
+  locale: Locale,
+  descriptionKey: MessageKey | undefined,
+  t: (key: MessageKey) => string,
+) {
+  if (descriptionKey) return t(descriptionKey)
+  if (locale === "en") return structure.description ?? t("noStructureDescription")
+  return t("structureDescriptionFallback")
+    .replaceAll("{structure}", structure.label)
+    .replaceAll("{organ}", organName)
 }
 
 const categoryIcons = {
@@ -821,11 +835,13 @@ function App() {
                           {locale === "en" ? structure.group : t("localizedPart")}
                         </span>
                       )}
-                      <p dir="auto">{structureDescriptionKey
-                        ? t(structureDescriptionKey)
-                        : locale === "en"
-                          ? structure.description ?? t("noStructureDescription")
-                          : t("metadataLanguageNotice")}
+                      <p dir="auto">{localizedStructureDescription(
+                        structure,
+                        selectedOrgan.name[locale],
+                        locale,
+                        structureDescriptionKey,
+                        t,
+                      )}
                       </p>
                     </div>
                   </div>
@@ -851,9 +867,7 @@ function App() {
                         : undefined
                       const itemName = itemLabelKey
                         ? t(itemLabelKey)
-                        : locale === "en"
-                          ? item.label
-                          : `${t("localizedPart")} ${formatNumber(index + 1)}`
+                        : item.label
                       return (
                         <button
                           className={`structure-list-item${item.id === selectedStructureId ? " is-selected" : ""}`}
@@ -871,11 +885,13 @@ function App() {
                             {locale === "en" ? item.group : t("localizedPart")}
                           </span>
                           <span className="structure-list-description" dir="auto">
-                            {itemDescriptionKey
-                              ? t(itemDescriptionKey)
-                              : locale === "en"
-                                ? item.description ?? t("noStructureDescription")
-                                : t("metadataLanguageNotice")}
+                            {localizedStructureDescription(
+                              item,
+                              selectedOrgan.name[locale],
+                              locale,
+                              itemDescriptionKey,
+                              t,
+                            )}
                           </span>
                         </button>
                       )
