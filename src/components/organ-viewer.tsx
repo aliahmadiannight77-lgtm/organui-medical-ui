@@ -318,25 +318,38 @@ async function loadModel(
   signal: AbortSignal,
   onProgress: (percent: number) => void
 ) {
+  const candidates = [src]
+  const organUiMatch = src.match(/^https:\/\/organui\.com\/models\/([^/]+\.glb)$/)
+  if (organUiMatch) {
+    candidates.push(
+      `https://cdn.jsdelivr.net/gh/organui/organui@master/apps/web/public/models/${organUiMatch[1]}`
+    )
+  }
+
   let response: Response | null = null
   let lastError: unknown
-  for (let attempt = 0; attempt < 2 && !response; attempt += 1) {
-    try {
-      response = await fetch(src, {
-        signal,
-        cache: "force-cache",
-        headers: { Accept: "model/gltf-binary, application/octet-stream, */*" },
-      })
-    } catch (reason) {
-      lastError = reason
-      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700))
+  for (const candidate of candidates) {
+    for (let attempt = 0; attempt < 2 && !response; attempt += 1) {
+      try {
+        response = await fetch(candidate, {
+          signal,
+          cache: "force-cache",
+          headers: { Accept: "model/gltf-binary, application/octet-stream, */*" },
+        })
+        if (!response.ok) {
+          const status = response.status
+          response = null
+          throw new Error(`The model request returned HTTP ${status}.`)
+        }
+      } catch (reason) {
+        lastError = reason
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700))
+      }
     }
   }
   if (!response) throw lastError instanceof Error
     ? lastError
     : new Error("The model request could not be completed.")
-  if (!response.ok)
-    throw new Error(`The model request returned HTTP ${response.status}.`)
   const total = Number(response.headers.get("content-length")) || expected || 0
   const reader = response.body?.getReader()
   let data: ArrayBuffer

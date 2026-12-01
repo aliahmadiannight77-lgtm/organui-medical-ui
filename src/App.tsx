@@ -76,6 +76,7 @@ const localeStorageKey = "organui.locale"
 const themeStorageKey = "organui.theme"
 const favoriteStorageKey = "organui.favorites"
 const lastOrganStorageKey = "organui.lastOrgan"
+const consentStorageKey = "organui.onboardingAccepted"
 const themeSwatches: Record<Theme, string> = {
   clinic: "#176f68",
   ocean: "#147fa2",
@@ -253,6 +254,13 @@ function organViewerCopy(locale: Locale) {
 function App() {
   const [locale, setLocale] = useState<Locale>(getStoredLocale)
   const [theme, setTheme] = useState<Theme>(getStoredTheme)
+  const [onboardingStep, setOnboardingStep] = useState<"language" | "terms" | null>(() => {
+    try {
+      return window.localStorage.getItem(consentStorageKey) === "true" ? null : "language"
+    } catch {
+      return "language"
+    }
+  })
   const [favorites, setFavorites] = useState<Set<string>>(getStoredFavorites)
   const [selectedOrgan, setSelectedOrgan] = useState<AnatomyEntry>(getStoredOrgan)
   const initialOrgan = useRef(selectedOrgan)
@@ -566,6 +574,68 @@ function App() {
 
   return (
     <div className="app-shell" dir={direction}>
+      {onboardingStep && (
+        <div className="onboarding-backdrop" role="presentation">
+          <section className="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+            <div className="onboarding-brand">
+              <img src="/organui-icon.svg" alt="" aria-hidden="true" />
+              <span>OrganUI</span>
+            </div>
+            {onboardingStep === "language" ? (
+              <>
+                <div className="onboarding-eyebrow">{t("onboardingEyebrow")}</div>
+                <h2 id="onboarding-title">{t("onboardingLanguageTitle")}</h2>
+                <p>{t("onboardingLanguageBody")}</p>
+                <div className="onboarding-languages" role="listbox" aria-label={t("languageLabel")}>
+                  {localeOptions.map(({ value, label }) => (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={locale === value}
+                      className={locale === value ? "is-selected" : ""}
+                      key={value}
+                      onClick={() => setLocale(value)}
+                    >
+                      <span>{value.toUpperCase()}</span>
+                      <strong lang={value === "zh" ? "zh-CN" : value} dir="auto">{label}</strong>
+                      {locale === value && <Check size={18} aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>
+                <button className="onboarding-primary" type="button" onClick={() => setOnboardingStep("terms")}>
+                  {t("onboardingContinue")}
+                  <ArrowUpLeft size={16} aria-hidden="true" />
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="onboarding-eyebrow">{t("educational")}</div>
+                <h2 id="onboarding-title">{t("onboardingTermsTitle")}</h2>
+                <div className="onboarding-terms">
+                  <ShieldCheck size={22} aria-hidden="true" />
+                  <p>{t("onboardingTermsBody")}</p>
+                </div>
+                <p className="onboarding-consent-copy">{t("onboardingTermsCopy")}</p>
+                <button
+                  className="onboarding-primary"
+                  type="button"
+                  onClick={() => {
+                    try {
+                      window.localStorage.setItem(consentStorageKey, "true")
+                    } catch {
+                      // Consent can still apply for the current session.
+                    }
+                    setOnboardingStep(null)
+                  }}
+                >
+                  {t("onboardingAccept")}
+                  <Check size={16} aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </section>
+        </div>
+      )}
       <aside className="sidebar">
         <a className="brand" href="#top" aria-label={t("brandLabel")}>
           <span className="brand-mark">
