@@ -31,5 +31,5 @@ jobs:
       - uses: github/codeql-action/init@v3
         with:
           languages: javascript-typescript, java-kotlin
-      - uses: github/codeql-action/autobuild@v3
+      - run: cd android && ./gradlew assembleDebug
       - uses: github/codeql-action/analyze@v3
