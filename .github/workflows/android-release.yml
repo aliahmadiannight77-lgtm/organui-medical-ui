@@ -10,12 +10,12 @@ on:
       app_version_name:
         description: Android version name for workflow-dispatch builds
         required: false
-        default: "1.0.4"
+        default: "1.0.5"
         type: string
       app_version_code:
         description: Android version code for workflow-dispatch builds
         required: false
-        default: "4"
+        default: "5"
         type: string
   push:
     tags:
@@ -56,8 +56,8 @@ jobs:
         run: |
           cd android
           ./gradlew assembleRelease \
-            -PappVersionName="${{ inputs.app_version_name || '1.0.4' }}" \
-            -PappVersionCode="${{ inputs.app_version_code || '4' }}"
+            -PappVersionName="${{ inputs.app_version_name || '1.0.5' }}" \
+            -PappVersionCode="${{ inputs.app_version_code || '5' }}"
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:

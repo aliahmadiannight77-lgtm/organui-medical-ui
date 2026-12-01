@@ -53,7 +53,7 @@ import {
 
 const AppUpdater = registerPlugin<{
   getVersion(): Promise<{ version: string; versionCode: number }>
-  downloadAndInstall(options: { url: string }): Promise<{ status: string }>
+  downloadAndInstall(options: { url: string }): Promise<{ status: "permission-required" | "downloading" | "install-opened" | "failed" }>
 }>("AppUpdater")
 
 function versionFromTag(tag: string): number[] {
@@ -265,8 +265,10 @@ function App() {
   const [updateUrl, setUpdateUrl] = useState<string | null>(null)
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
+  const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [updateDownloading, setUpdateDownloading] = useState(false)
   const [updatePermissionRequired, setUpdatePermissionRequired] = useState(false)
+  const [updateSuccess, setUpdateSuccess] = useState<{ from: string; to: string } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [modelState, setModelState] = useState<{
     id: AnatomyEntry["id"]
@@ -333,6 +335,24 @@ function App() {
           }),
         ])
         if (!active) return
+        setCurrentVersion(version)
+
+        try {
+          const pendingUpdate = JSON.parse(window.localStorage.getItem("organui.pending-update") ?? "null") as
+            | { from: string; to: string }
+            | null
+          if (
+            pendingUpdate &&
+            isNewerVersion(versionFromTag(pendingUpdate.from), versionFromTag(version)) &&
+            !isNewerVersion(versionFromTag(version), versionFromTag(pendingUpdate.to))
+          ) {
+            setUpdateSuccess(pendingUpdate)
+            window.localStorage.removeItem("organui.pending-update")
+          }
+        } catch {
+          window.localStorage.removeItem("organui.pending-update")
+        }
+
         const apk = release.assets.find(({ name }) => name === "app-debug.apk")
         if (!apk || !isNewerVersion(versionFromTag(version), versionFromTag(release.tag_name))) {
           setUpdateUrl(null)
@@ -350,7 +370,6 @@ function App() {
     const interval = window.setInterval(checkForUpdate, 60 * 1000)
     const onAppVisible = () => {
       if (document.visibilityState !== "visible") return
-      setUpdateDismissed(false)
       void checkForUpdate()
     }
     document.addEventListener("visibilitychange", onAppVisible)
@@ -1004,33 +1023,62 @@ function App() {
         </div>
       </main>
       {updateUrl && !updateDismissed && (
-        <div className="update-banner" role="dialog" aria-live="polite" dir={direction}>
-          <button className="update-close" type="button" aria-label={t("updateLater")} onClick={() => setUpdateDismissed(true)}>
-            <X size={15} />
-          </button>
-          <div className="update-icon" aria-hidden="true"><Download size={21} /></div>
-          <div className="update-copy">
-            <span className="update-kicker">{t("updateAvailable")}</span>
-            <strong>{t("updateTitle").replace("{version}", latestVersion ?? "")}</strong>
-            <p>{updatePermissionRequired ? t("updatePermission") : t("updateDescription")}</p>
-          </div>
-          <button
-            className="update-action"
-            type="button"
-            disabled={updateDownloading}
-            onClick={async () => {
-              if (!updateUrl) return
-              setUpdateDownloading(true)
-              try {
-                const result = await AppUpdater.downloadAndInstall({ url: updateUrl })
-                setUpdatePermissionRequired(result.status === "permission-required")
-              } finally {
-                setUpdateDownloading(false)
-              }
-            }}
-          >
-            {updateDownloading ? t("updateDownloading") : t("updateInstall")}
-          </button>
+        <div className="update-overlay" role="presentation">
+          <section className="update-banner" role="dialog" aria-modal="true" aria-live="polite" dir={direction}>
+            <button className="update-close" type="button" aria-label={t("updateLater")} onClick={() => setUpdateDismissed(true)}>
+              <X size={16} />
+            </button>
+            <div className="update-icon" aria-hidden="true"><Download size={25} /></div>
+            <div className="update-copy">
+              <span className="update-kicker">{t("updateAvailable")}</span>
+              <strong>{t("updateTitle").replace("{version}", latestVersion ?? "")}</strong>
+              <p>{updatePermissionRequired ? t("updatePermission") : t("updateDescription")}</p>
+            </div>
+            <div className="update-version-row">
+              <div><span>{t("currentVersion")}</span><strong>{currentVersion ?? "—"}</strong></div>
+              <span className="update-version-arrow" aria-hidden="true">→</span>
+              <div><span>{t("newVersion")}</span><strong>{latestVersion ?? "—"}</strong></div>
+            </div>
+            <button
+              className="update-action"
+              type="button"
+              disabled={updateDownloading}
+              onClick={async () => {
+                if (!updateUrl || !latestVersion) return
+                setUpdateDownloading(true)
+                try {
+                  window.localStorage.setItem("organui.pending-update", JSON.stringify({
+                    from: currentVersion ?? "",
+                    to: latestVersion,
+                  }))
+                  const result = await AppUpdater.downloadAndInstall({ url: updateUrl })
+                  setUpdatePermissionRequired(result.status === "permission-required")
+                  if (result.status === "install-opened") setUpdateDismissed(true)
+                } finally {
+                  setUpdateDownloading(false)
+                }
+              }}
+            >
+              {updateDownloading ? t("updateDownloading") : updatePermissionRequired ? t("updatePermissionRetry") : t("updateInstall")}
+            </button>
+          </section>
+        </div>
+      )}
+      {updateSuccess && (
+        <div className="update-overlay" role="presentation">
+          <section className="update-success" role="dialog" aria-modal="true" aria-live="polite" dir={direction}>
+            <button className="update-close" type="button" aria-label={t("close")} onClick={() => setUpdateSuccess(null)}>
+              <X size={16} />
+            </button>
+            <div className="update-success-icon" aria-hidden="true"><Check size={28} /></div>
+            <span className="update-kicker">{t("updateSuccessTitle")}</span>
+            <strong>{t("updateSuccessMessage")
+              .replace("{from}", updateSuccess.from)
+              .replace("{to}", updateSuccess.to)}</strong>
+            <button className="update-action" type="button" onClick={() => setUpdateSuccess(null)}>
+              {t("updateSuccessClose")}
+            </button>
+          </section>
         </div>
       )}
     </div>
