@@ -1,0 +1,5 @@
+Contact: https://github.com/aliahmadiannight77-lgtm/organui-medical-ui/security/advisories/new
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: fa, en
+Canonical: https://organui.com/.well-known/security.txt
+Policy: https://github.com/aliahmadiannight77-lgtm/organui-medical-ui/security/policy

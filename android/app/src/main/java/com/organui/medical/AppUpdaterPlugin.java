@@ -17,10 +17,12 @@ import com.getcapacitor.JSObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.FileInputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipInputStream;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
@@ -59,8 +61,14 @@ public class AppUpdaterPlugin extends Plugin {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         executor.execute(() -> {
             try {
+                URL updateUrl = new URL(url);
+                if (!"https".equalsIgnoreCase(updateUrl.getProtocol())) {
+                    throw new java.io.IOException("Only HTTPS update downloads are allowed");
+                }
                 HttpURLConnection connection =
-                        (HttpURLConnection) new URL(url).openConnection();
+                        (HttpURLConnection) updateUrl.openConnection();
+                connection.setRequestProperty("Accept", "application/vnd.android.package-archive");
+                connection.setRequestProperty("User-Agent", "OrganUI-Android-Updater");
                 connection.setInstanceFollowRedirects(true);
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(15000);
@@ -72,28 +80,41 @@ public class AppUpdaterPlugin extends Plugin {
                 }
 
                 File apk = new File(getContext().getCacheDir(), "OrganUI-update.apk");
+                apk.delete();
                 try (InputStream input = connection.getInputStream();
                      FileOutputStream output = new FileOutputStream(apk)) {
                     byte[] buffer = new byte[8192];
                     int read;
+                    long downloaded = 0;
                     while ((read = input.read(buffer)) != -1) {
                         output.write(buffer, 0, read);
+                        downloaded += read;
+                    }
+                    if (downloaded < 1024 * 1024) {
+                        throw new java.io.IOException("Downloaded APK is unexpectedly small");
                     }
                 } finally {
                     connection.disconnect();
+                }
+
+                try (ZipInputStream zip = new ZipInputStream(new FileInputStream(apk))) {
+                    if (zip.getNextEntry() == null) {
+                        throw new java.io.IOException("Downloaded update is not a valid APK");
+                    }
                 }
 
                 Uri installUri = FileProvider.getUriForFile(
                         getContext(),
                         getContext().getPackageName() + ".fileprovider",
                         apk);
-                Intent install = new Intent(Intent.ACTION_VIEW);
+                Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
                 install.setDataAndType(
                         installUri, "application/vnd.android.package-archive");
                 install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                getContext().startActivity(
-                        Intent.createChooser(install, "Update OrganUI"));
+                install.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+                install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+                getContext().startActivity(install);
                 call.resolve(new JSObject().put("status", "install-opened"));
             } catch (Exception error) {
                 call.resolve(new JSObject()
