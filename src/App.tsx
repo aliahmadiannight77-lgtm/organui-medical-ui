@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Capacitor, registerPlugin } from "@capacitor/core"
 import {
   Activity,
   ArrowUpLeft,
@@ -47,6 +48,25 @@ import {
   type MessageKey,
   type Theme,
 } from "@/lib/i18n"
+
+const AppUpdater = registerPlugin<{
+  getVersion(): Promise<{ version: string; versionCode: number }>
+  downloadAndInstall(options: { url: string }): Promise<{ status: string }>
+}>("AppUpdater")
+
+function versionFromTag(tag: string): number[] {
+  const parts = tag.match(/\d+(?:\.\d+)*/)?.[0].split(".").map(Number) ?? []
+  return parts
+}
+
+function isNewerVersion(current: number[], latest: number[]): boolean {
+  const length = Math.max(current.length, latest.length)
+  for (let index = 0; index < length; index += 1) {
+    const difference = (latest[index] ?? 0) - (current[index] ?? 0)
+    if (difference !== 0) return difference > 0
+  }
+  return false
+}
 
 const defaultLocale: Locale = "fa"
 const defaultTheme: Theme = "clinic"
@@ -209,6 +229,7 @@ function organViewerCopy(locale: Locale) {
   const t = (key: MessageKey) => getMessage(locale, key)
   return {
     instructions: t("controlsHelp"),
+    interactionHint: t("interactionHint"),
     loading: t("loading"),
     retry: t("tryAgain"),
     modelError: t("modelError"),
@@ -239,6 +260,9 @@ function App() {
   const [activeCategory, setActiveCategory] = useState("all")
   const [showFavorites, setShowFavorites] = useState(false)
   const [openSettings, setOpenSettings] = useState<"language" | "theme" | null>(null)
+  const [updateUrl, setUpdateUrl] = useState<string | null>(null)
+  const [updateDownloading, setUpdateDownloading] = useState(false)
+  const [updatePermissionRequired, setUpdatePermissionRequired] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [modelState, setModelState] = useState<{
     id: AnatomyEntry["id"]
@@ -284,6 +308,45 @@ function App() {
       // Storage can be unavailable in private or restricted browser contexts.
     }
   }, [theme])
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+
+    let active = true
+    const checkForUpdate = async () => {
+      try {
+        const [{ version }, release] = await Promise.all([
+          AppUpdater.getVersion(),
+          fetch("https://api.github.com/repos/aliahmadiannight77-lgtm/organui-medical-ui/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" },
+            cache: "no-store",
+          }).then((response) => {
+            if (!response.ok) throw new Error("Unable to check for updates")
+            return response.json() as Promise<{
+              tag_name: string
+              assets: Array<{ name: string; browser_download_url: string }>
+            }>
+          }),
+        ])
+        if (!active) return
+        const apk = release.assets.find(({ name }) => name === "app-debug.apk")
+        if (!apk || !isNewerVersion(versionFromTag(version), versionFromTag(release.tag_name))) {
+          setUpdateUrl(null)
+          return
+        }
+        setUpdateUrl(apk.browser_download_url)
+      } catch {
+        if (active) setUpdateUrl(null)
+      }
+    }
+
+    void checkForUpdate()
+    const interval = window.setInterval(checkForUpdate, 30 * 60 * 1000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -470,7 +533,9 @@ function App() {
     <div className="app-shell" dir={direction}>
       <aside className="sidebar">
         <a className="brand" href="#top" aria-label={t("brandLabel")}>
-          <span className="brand-mark"><HeartPulse size={22} /></span>
+          <span className="brand-mark">
+            <img src="/organui-icon.svg" alt="" aria-hidden="true" />
+          </span>
           <span className="brand-copy">
             <strong>OrganUI</strong>
             <small>{t("design")}</small>
@@ -780,6 +845,7 @@ function App() {
                   }
                 >
                   <ActiveOrgan
+                    key={selectedOrgan.id}
                     className="organ-stage"
                     selectedId={selectedStructureId}
                     onSelectionChange={setSelectedStructureId}
@@ -922,6 +988,33 @@ function App() {
           </footer>
         </div>
       </main>
+      {updateUrl && (
+        <div className="update-banner" role="status" dir={direction}>
+          <span>
+            {updatePermissionRequired
+              ? t("updatePermission")
+              : updateDownloading
+                ? t("updateDownloading")
+                : t("updateAvailable")}
+          </span>
+          <button
+            type="button"
+            disabled={updateDownloading}
+            onClick={async () => {
+              if (!updateUrl) return
+              setUpdateDownloading(true)
+              try {
+                const result = await AppUpdater.downloadAndInstall({ url: updateUrl })
+                setUpdatePermissionRequired(result.status === "permission-required")
+              } finally {
+                setUpdateDownloading(false)
+              }
+            }}
+          >
+            {t("updateInstall")}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

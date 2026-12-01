@@ -98,6 +98,7 @@ export type OrganViewerHandle = {
 
 export type OrganViewerTranslations = {
   instructions: string
+  interactionHint: string
   loading: string
   retry: string
   modelError: string
@@ -116,6 +117,7 @@ export type OrganViewerTranslations = {
 const defaultTranslations: OrganViewerTranslations = {
   instructions:
     "Drag or use the arrow keys to rotate, and scroll, pinch or press plus and minus to zoom. Click a structure to select it.",
+  interactionHint: "Drag to rotate · Scroll or pinch to zoom",
   loading: "Loading anatomy",
   retry: "Try again",
   modelError: "Unable to display model",
@@ -519,7 +521,7 @@ export function OrganViewer({
     try {
       renderer = new WebGLRenderer({
         canvas,
-        antialias: true,
+        antialias: !window.matchMedia("(pointer: coarse)").matches,
         alpha: true,
         powerPreference: "low-power",
       })
@@ -958,7 +960,7 @@ export function OrganViewer({
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs text-muted-foreground"
         >
-          Drag to rotate · Scroll or pinch to zoom
+          {copy.interactionHint}
         </p>
       )}
       {attribution && (
