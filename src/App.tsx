@@ -341,7 +341,7 @@ function App() {
     }
 
     void checkForUpdate()
-    const interval = window.setInterval(checkForUpdate, 30 * 60 * 1000)
+    const interval = window.setInterval(checkForUpdate, 60 * 1000)
     return () => {
       active = false
       window.clearInterval(interval)
