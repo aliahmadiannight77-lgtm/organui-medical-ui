@@ -32,6 +32,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
   deploy:
     name: Deploy to Cloudflare Pages
     if: |

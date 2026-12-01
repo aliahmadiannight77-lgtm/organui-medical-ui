@@ -130,7 +130,12 @@ function isTheme(value: string | null): value is Theme {
 }
 
 function getStoredLocale(): Locale {
-  const stored = window.localStorage.getItem(localeStorageKey)
+  let stored: string | null = null
+  try {
+    stored = window.localStorage.getItem(localeStorageKey)
+  } catch {
+    stored = null
+  }
   if (isLocale(stored)) return stored
   const preferred = navigator.language.toLowerCase()
   if (preferred.startsWith("fa")) return "fa"
@@ -140,14 +145,27 @@ function getStoredLocale(): Locale {
 }
 
 function getStoredTheme(): Theme {
-  const stored = window.localStorage.getItem(themeStorageKey)
+  let stored: string | null = null
+  try {
+    stored = window.localStorage.getItem(themeStorageKey)
+  } catch {
+    stored = null
+  }
   return isTheme(stored) ? stored : defaultTheme
 }
 
 function getStoredFavorites(): Set<string> {
-  const raw = window.localStorage.getItem(favoriteStorageKey)
-  if (!raw) return new Set()
-  const parsed: unknown = JSON.parse(raw)
+  let parsed: unknown = []
+  try {
+    const raw = window.localStorage.getItem(favoriteStorageKey)
+    parsed = raw ? JSON.parse(raw) : []
+  } catch {
+    try {
+      window.localStorage.removeItem(favoriteStorageKey)
+    } catch {
+      // Storage can be unavailable in private or restricted browser contexts.
+    }
+  }
   if (!Array.isArray(parsed)) return new Set()
   const ids = new Set<string>(anatomyCatalog.map(({ id }) => id))
   return new Set(
@@ -159,7 +177,14 @@ function getStoredFavorites(): Set<string> {
 
 function getStoredOrgan(): AnatomyEntry {
   const requested = new URLSearchParams(window.location.search).get("organ")
-  const stored = requested ?? window.localStorage.getItem(lastOrganStorageKey)
+  let stored = requested
+  if (!stored) {
+    try {
+      stored = window.localStorage.getItem(lastOrganStorageKey)
+    } catch {
+      stored = null
+    }
+  }
   const organ = anatomyCatalog.find(({ id }) => id === stored)
     ?? anatomyCatalog.find(({ id }) => id === "heart")
   if (!organ) throw new Error("The OrganUI anatomy catalog does not include a heart model.")
@@ -223,17 +248,30 @@ function App() {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : locale
     document.documentElement.dir = direction
     document.documentElement.dataset.theme = theme
-    window.localStorage.setItem(localeStorageKey, locale)
-  }, [direction, locale, theme])
+    document.title = t("documentTitle")
+    try {
+      window.localStorage.setItem(localeStorageKey, locale)
+    } catch {
+      // Storage can be unavailable in private or restricted browser contexts.
+    }
+  }, [direction, locale, t, theme])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    window.localStorage.setItem(themeStorageKey, theme)
+    try {
+      window.localStorage.setItem(themeStorageKey, theme)
+    } catch {
+      // Storage can be unavailable in private or restricted browser contexts.
+    }
   }, [theme])
 
   useEffect(() => {
     let active = true
-    window.localStorage.setItem(lastOrganStorageKey, selectedOrgan.id)
+    try {
+      window.localStorage.setItem(lastOrganStorageKey, selectedOrgan.id)
+    } catch {
+      // Storage can be unavailable in private or restricted browser contexts.
+    }
     getAnatomyModel(selectedOrgan)
       .then((model) => {
         if (active) {
@@ -336,7 +374,11 @@ function App() {
   const localizedStructureName = structure
     ? structureLabelKey
       ? t(structureLabelKey)
-      : structure.label
+      : locale === "en"
+        ? structure.label
+        : `${t("localizedPart")} ${formatNumber(
+            (organModel?.structures.findIndex(({ id }) => id === structure.id) ?? -1) + 1,
+          )}`
     : null
   const structureDescriptionKey =
     selectedOrgan.id === "heart" && structure
@@ -364,9 +406,26 @@ function App() {
 
   const copyOrganLink = async () => {
     const url = new URL(window.location.href)
+    if (!["http:", "https:"].includes(url.protocol)) {
+      setShareStatus("shareFailed")
+      return
+    }
     url.searchParams.set("organ", selectedOrgan.id)
     try {
-      await navigator.clipboard.writeText(url.toString())
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url.toString())
+      } else {
+        const input = document.createElement("textarea")
+        input.value = url.toString()
+        input.setAttribute("readonly", "")
+        input.style.position = "fixed"
+        input.style.opacity = "0"
+        document.body.appendChild(input)
+        input.select()
+        const copied = document.execCommand("copy")
+        input.remove()
+        if (!copied) throw new Error("Clipboard copy is unavailable")
+      }
       setShareStatus("shareCopied")
     } catch {
       setShareStatus("shareFailed")
@@ -378,7 +437,11 @@ function App() {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      window.localStorage.setItem(favoriteStorageKey, JSON.stringify([...next]))
+      try {
+        window.localStorage.setItem(favoriteStorageKey, JSON.stringify([...next]))
+      } catch {
+        // Favorites remain available for the current session.
+      }
       return next
     })
   }
@@ -747,10 +810,16 @@ function App() {
                     <div>
                       <span className="selected-label">{t("selectedStructure")}</span>
                       <strong dir="auto">{localizedStructureName}</strong>
-                      {structure.group && <span className="structure-group">{structure.group}</span>}
+                      {structure.group && (
+                        <span className="structure-group">
+                          {locale === "en" ? structure.group : t("localizedPart")}
+                        </span>
+                      )}
                       <p dir="auto">{structureDescriptionKey
                         ? t(structureDescriptionKey)
-                        : structure.description ?? t("noStructureDescription")}
+                        : locale === "en"
+                          ? structure.description ?? t("noStructureDescription")
+                          : t("metadataLanguageNotice")}
                       </p>
                     </div>
                   </div>
@@ -774,7 +843,11 @@ function App() {
                       const itemDescriptionKey = selectedOrgan.id === "heart"
                         ? heartDescriptionLabels[item.id]
                         : undefined
-                      const itemName = itemLabelKey ? t(itemLabelKey) : item.label
+                      const itemName = itemLabelKey
+                        ? t(itemLabelKey)
+                        : locale === "en"
+                          ? item.label
+                          : `${t("localizedPart")} ${formatNumber(index + 1)}`
                       return (
                         <button
                           className={`structure-list-item${item.id === selectedStructureId ? " is-selected" : ""}`}
@@ -788,11 +861,15 @@ function App() {
                             <strong dir="auto">{itemName}</strong>
                             <span className="structure-list-index">{formatNumber(index + 1)}</span>
                           </span>
-                          <span className="structure-list-group" dir="auto">{item.group}</span>
+                          <span className="structure-list-group" dir="auto">
+                            {locale === "en" ? item.group : t("localizedPart")}
+                          </span>
                           <span className="structure-list-description" dir="auto">
                             {itemDescriptionKey
                               ? t(itemDescriptionKey)
-                              : item.description ?? t("noStructureDescription")}
+                              : locale === "en"
+                                ? item.description ?? t("noStructureDescription")
+                                : t("metadataLanguageNotice")}
                           </span>
                         </button>
                       )

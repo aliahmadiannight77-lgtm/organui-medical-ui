@@ -441,3 +441,45 @@ h1, h2, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+button,
+select,
+input,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent-tone);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .toolbar-setting-button,
+  .share-organ-button,
+  .random-organ-button,
+  .favorite-filter,
+  .retry-button {
+    min-height: 44px;
+  }
+
+  .organ-row,
+  .organ-favorite,
+  .structure-list-item,
+  .language-option,
+  .theme-option {
+    min-height: 44px;
+  }
+
+  .settings-popover {
+    position: fixed;
+    inset-inline: 12px;
+    top: 64px;
+    width: auto;
+    max-height: calc(100vh - 76px);
+    overflow-y: auto;
+  }
+}
