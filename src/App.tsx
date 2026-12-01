@@ -268,6 +268,7 @@ function App() {
   const [currentVersion, setCurrentVersion] = useState<string | null>(null)
   const [updateDownloading, setUpdateDownloading] = useState(false)
   const [updatePermissionRequired, setUpdatePermissionRequired] = useState(false)
+  const [updateFailed, setUpdateFailed] = useState(false)
   const [updateSuccess, setUpdateSuccess] = useState<{ from: string; to: string } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [modelState, setModelState] = useState<{
@@ -1032,7 +1033,7 @@ function App() {
             <div className="update-copy">
               <span className="update-kicker">{t("updateAvailable")}</span>
               <strong>{t("updateTitle").replace("{version}", latestVersion ?? "")}</strong>
-              <p>{updatePermissionRequired ? t("updatePermission") : t("updateDescription")}</p>
+              <p>{updatePermissionRequired ? t("updatePermission") : updateFailed ? t("updateFailed") : t("updateDescription")}</p>
             </div>
             <div className="update-version-row">
               <div><span>{t("currentVersion")}</span><strong>{currentVersion ?? "—"}</strong></div>
@@ -1053,6 +1054,7 @@ function App() {
                   }))
                   const result = await AppUpdater.downloadAndInstall({ url: updateUrl })
                   setUpdatePermissionRequired(result.status === "permission-required")
+                  setUpdateFailed(result.status === "failed")
                   if (result.status === "install-opened") setUpdateDismissed(true)
                 } finally {
                   setUpdateDownloading(false)
