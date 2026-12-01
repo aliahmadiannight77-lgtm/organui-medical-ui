@@ -394,7 +394,11 @@ function App() {
   const localizedStructureName = structure
     ? structureLabelKey
       ? t(structureLabelKey)
-      : structure.label
+      : locale === "en"
+        ? structure.label
+        : `${t("localizedPart")} ${formatNumber(
+            (organModel?.structures.findIndex(({ id }) => id === structure.id) ?? -1) + 1,
+          )}`
     : null
   const structureDescriptionKey =
     selectedOrgan.id === "heart" && structure
