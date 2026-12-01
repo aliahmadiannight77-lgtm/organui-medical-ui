@@ -249,6 +249,12 @@ function App() {
     document.documentElement.dir = direction
     document.documentElement.dataset.theme = theme
     document.title = t("documentTitle")
+    document.querySelector('meta[name="description"]')
+      ?.setAttribute("content", t("documentDescription"))
+    document.querySelector('meta[property="og:title"]')
+      ?.setAttribute("content", t("documentTitle"))
+    document.querySelector('meta[property="og:description"]')
+      ?.setAttribute("content", t("documentDescription"))
     try {
       window.localStorage.setItem(localeStorageKey, locale)
     } catch {
@@ -449,7 +455,7 @@ function App() {
   return (
     <div className="app-shell" dir={direction}>
       <aside className="sidebar">
-        <a className="brand" href="#top" aria-label="OrganUI">
+        <a className="brand" href="#top" aria-label={t("brandLabel")}>
           <span className="brand-mark"><HeartPulse size={22} /></span>
           <span className="brand-copy">
             <strong>OrganUI</strong>
@@ -461,7 +467,7 @@ function App() {
         <a className="sidebar-link is-active" href="#anatomy">
           <Activity size={18} />
           <span>{t("anatomy")}</span>
-          <span className="live-dot" aria-label="Active" />
+          <span className="live-dot" aria-label={t("activeStatus")} />
         </a>
         <a className="sidebar-link" href="https://organui.com/docs/components/organs" target="_blank" rel="noreferrer">
           <HeartPulse size={18} />
