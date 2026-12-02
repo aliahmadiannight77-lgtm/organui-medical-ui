@@ -36,7 +36,7 @@ import {
   Venus,
   Wind,
 } from "lucide-react"
-import type { OrganModel, OrganStructure } from "@/components/organ-viewer"
+import type { OrganModel, OrganStructure, OrganView } from "@/components/organ-viewer"
 import {
   anatomyCatalog,
   getAnatomyComponent,
@@ -125,6 +125,13 @@ const heartDescriptionLabels: Record<string, MessageKey> = {
   "right-coronary": "descRightCoronary",
 }
 
+const heartGroupLabels: Record<string, MessageKey> = {
+  "Heart walls": "groupHeartWalls",
+  "Ventricular cavities": "groupVentricularCavities",
+  "Great vessels": "groupGreatVessels",
+  "Coronary arteries": "groupCoronaryArteries",
+}
+
 const viewLabels: Record<string, MessageKey> = {
   Anterior: "anterior",
   Posterior: "posterior",
@@ -134,9 +141,24 @@ const viewLabels: Record<string, MessageKey> = {
   Inferior: "inferiorView",
 }
 
+function localizedStructureDisplayName(
+  structure: OrganStructure,
+  organId: AnatomyEntry["id"],
+  index: number,
+  locale: Locale,
+  t: (key: MessageKey) => string,
+  formatNumber: (value: number) => string,
+) {
+  const labelKey = organId === "heart" ? heartLabels[structure.id] : undefined
+  if (labelKey) return t(labelKey)
+  if (locale === "en") return structure.label
+  return `${t("localizedPart")} ${formatNumber(index + 1)}`
+}
+
 function localizedStructureDescription(
   structure: OrganStructure,
   organName: string,
+  localizedName: string,
   locale: Locale,
   descriptionKey: MessageKey | undefined,
   t: (key: MessageKey) => string,
@@ -144,8 +166,19 @@ function localizedStructureDescription(
   if (descriptionKey) return t(descriptionKey)
   if (locale === "en") return structure.description ?? t("noStructureDescription")
   return t("structureDescriptionFallback")
-    .replaceAll("{structure}", structure.label)
+    .replaceAll("{structure}", localizedName)
     .replaceAll("{organ}", organName)
+}
+
+function localizedStructureGroup(
+  group: string,
+  organId: AnatomyEntry["id"],
+  locale: Locale,
+  t: (key: MessageKey) => string,
+) {
+  if (locale === "en") return group
+  const labelKey = organId === "heart" ? heartGroupLabels[group] : undefined
+  return labelKey ? t(labelKey) : null
 }
 
 const categoryIcons = {
@@ -267,8 +300,18 @@ function shuffle<T>(values: readonly T[]): T[] {
   return shuffled
 }
 
-function organViewerCopy(locale: Locale) {
+function organViewerCopy(locale: Locale, views: readonly OrganView[] = []) {
   const t = (key: MessageKey) => getMessage(locale, key)
+  const localizedViews = Object.fromEntries(
+    views.map(({ name }, index) => [
+      name,
+      viewLabels[name]
+        ? t(viewLabels[name])
+        : locale === "en"
+          ? name
+          : `${t("viewLabel")} ${new Intl.NumberFormat(locale).format(index + 1)}`,
+    ]),
+  )
   return {
     instructions: t("controlsHelp"),
     interactionHint: t("interactionHint"),
@@ -284,9 +327,12 @@ function organViewerCopy(locale: Locale) {
     modelCredit: t("credit"),
     loadError: t("loadFailed"),
     webglError: t("webglUnavailable"),
-    viewLabels: Object.fromEntries(
-      Object.entries(viewLabels).map(([name, key]) => [name, t(key)]),
-    ),
+    viewLabels: {
+      ...Object.fromEntries(
+        Object.entries(viewLabels).map(([name, key]) => [name, t(key)]),
+      ),
+      ...localizedViews,
+    },
   }
 }
 
@@ -350,7 +396,6 @@ function App() {
     [locale],
   )
   const ActiveOrgan = getAnatomyComponent(selectedOrgan)
-  const copy = useMemo(() => organViewerCopy(locale), [locale])
 
   useEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : locale
@@ -586,21 +631,26 @@ function App() {
       ? modelState
       : null
   const organModel = currentModelState?.model ?? null
+  const copy = useMemo(
+    () => organViewerCopy(locale, organModel?.views),
+    [locale, organModel?.views],
+  )
   const modelError = currentModelState?.error ?? null
   const structure = organModel?.structures.find(
     ({ id }) => id === selectedStructureId,
   )
-  const structureLabelKey = selectedOrgan.id === "heart" && structure
-    ? heartLabels[structure.id]
-    : undefined
   const localizedStructureName = structure
-    ? structureLabelKey
-      ? t(structureLabelKey)
-      : locale === "en"
-        ? structure.label
-        : `${t("localizedPart")} ${formatNumber(
-            (organModel?.structures.findIndex(({ id }) => id === structure.id) ?? -1) + 1,
-          )}`
+    ? localizedStructureDisplayName(
+        structure,
+        selectedOrgan.id,
+        organModel?.structures.findIndex(({ id }) => id === structure.id) ?? 0,
+        locale,
+        t,
+        formatNumber,
+      )
+    : null
+  const localizedStructureGroupLabel = structure?.group
+    ? localizedStructureGroup(structure.group, selectedOrgan.id, locale, t)
     : null
   const structureDescriptionKey =
     selectedOrgan.id === "heart" && structure
@@ -612,14 +662,19 @@ function App() {
     const query = structureSearch.trim().toLocaleLowerCase(locale)
     return (organModel?.structures ?? []).filter((item) => {
       if (!query) return true
-      const localizedName =
-        selectedOrgan.id === "heart" && heartLabels[item.id]
-          ? t(heartLabels[item.id])
-          : item.label
+      const itemIndex = organModel?.structures.findIndex(({ id }) => id === item.id) ?? 0
+      const localizedName = localizedStructureDisplayName(
+        item,
+        selectedOrgan.id,
+        itemIndex,
+        locale,
+        t,
+        formatNumber,
+      )
       return [localizedName, item.label, item.group]
         .some((value) => value.toLocaleLowerCase(locale).includes(query))
     })
-  }, [locale, organModel, selectedOrgan.id, structureSearch, t])
+  }, [formatNumber, locale, organModel, selectedOrgan.id, structureSearch, t])
   const quizQuestion = quizQuestionId
     ? anatomyCatalog.find(({ id }) => id === quizQuestionId) ?? null
     : null
@@ -1262,14 +1317,15 @@ function App() {
                     <div>
                       <span className="selected-label">{t("selectedStructure")}</span>
                       <strong dir="auto">{localizedStructureName}</strong>
-                      {structure.group && (
+                      {localizedStructureGroupLabel && (
                         <span className="structure-group">
-                          {locale === "en" ? structure.group : t("localizedPart")}
+                          {localizedStructureGroupLabel}
                         </span>
                       )}
                       <p dir="auto">{localizedStructureDescription(
                         structure,
                         selectedOrgan.name[locale],
+                        localizedStructureName,
                         locale,
                         structureDescriptionKey,
                         t,
@@ -1311,15 +1367,23 @@ function App() {
                     <div className="structure-list" role="list" aria-label={t("structures")}>
                     {filteredStructures.map((item) => {
                       const index = organModel.structures.findIndex(({ id }) => id === item.id)
-                      const itemLabelKey = selectedOrgan.id === "heart"
-                        ? heartLabels[item.id]
-                        : undefined
                       const itemDescriptionKey = selectedOrgan.id === "heart"
                         ? heartDescriptionLabels[item.id]
                         : undefined
-                      const itemName = itemLabelKey
-                        ? t(itemLabelKey)
-                        : item.label
+                      const itemName = localizedStructureDisplayName(
+                        item,
+                        selectedOrgan.id,
+                        index,
+                        locale,
+                        t,
+                        formatNumber,
+                      )
+                      const itemGroup = localizedStructureGroup(
+                        item.group,
+                        selectedOrgan.id,
+                        locale,
+                        t,
+                      )
                       return (
                         <button
                           className={`structure-list-item${item.id === selectedStructureId ? " is-selected" : ""}`}
@@ -1333,13 +1397,16 @@ function App() {
                             <strong dir="auto">{itemName}</strong>
                             <span className="structure-list-index">{formatNumber(index + 1)}</span>
                           </span>
-                          <span className="structure-list-group" dir="auto">
-                            {locale === "en" ? item.group : t("localizedPart")}
-                          </span>
+                          {itemGroup && (
+                            <span className="structure-list-group" dir="auto">
+                              {itemGroup}
+                            </span>
+                          )}
                           <span className="structure-list-description" dir="auto">
                             {localizedStructureDescription(
                               item,
                               selectedOrgan.name[locale],
+                              itemName,
                               locale,
                               itemDescriptionKey,
                               t,
