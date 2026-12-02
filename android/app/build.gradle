@@ -21,8 +21,8 @@ android {
         applicationId "com.organui.medical"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode project.findProperty("appVersionCode")?.toInteger() ?: 8
-        versionName project.findProperty("appVersionName") ?: "1.0.8"
+        versionCode project.findProperty("appVersionCode")?.toInteger() ?: 9
+        versionName project.findProperty("appVersionName") ?: "1.0.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
