@@ -15,10 +15,13 @@ import {
   Eye,
   Filter,
   HeartPulse,
+  History,
   Languages,
   Layers3,
   Leaf,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   Microscope,
   Move3D,
   Palette,
@@ -76,6 +79,7 @@ const localeStorageKey = "organui.locale"
 const themeStorageKey = "organui.theme"
 const favoriteStorageKey = "organui.favorites"
 const lastOrganStorageKey = "organui.lastOrgan"
+const recentOrgansStorageKey = "organui.recentOrgans"
 const consentStorageKey = "organui.onboardingAccepted"
 const themeSwatches: Record<Theme, string> = {
   clinic: "#176f68",
@@ -228,6 +232,20 @@ function getStoredOrgan(): AnatomyEntry {
   return organ
 }
 
+function getStoredRecentOrgans(): string[] {
+  try {
+    const raw = window.localStorage.getItem(recentOrgansStorageKey)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(parsed)) return []
+    const ids = new Set<string>(anatomyCatalog.map(({ id }) => id))
+    return parsed.filter(
+      (value): value is string => typeof value === "string" && ids.has(value),
+    ).slice(0, 6)
+  } catch {
+    return []
+  }
+}
+
 function organViewerCopy(locale: Locale) {
   const t = (key: MessageKey) => getMessage(locale, key)
   return {
@@ -262,13 +280,23 @@ function App() {
     }
   })
   const [favorites, setFavorites] = useState<Set<string>>(getStoredFavorites)
+  const [recentOrganIds, setRecentOrganIds] = useState<string[]>(() => {
+    const initialOrganId = getStoredOrgan().id
+    const storedRecents = getStoredRecentOrgans()
+    return [
+      initialOrganId,
+      ...storedRecents.filter((id) => id !== initialOrganId),
+    ].slice(0, 6)
+  })
   const [selectedOrgan, setSelectedOrgan] = useState<AnatomyEntry>(getStoredOrgan)
   const initialOrgan = useRef(selectedOrgan)
   const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null)
+  const [structureSearch, setStructureSearch] = useState("")
+  const [focusMode, setFocusMode] = useState(false)
   const [shareStatus, setShareStatus] = useState<"shareCopied" | "shareFailed" | null>(null)
   const [search, setSearch] = useState("")
   const [activeCategory, setActiveCategory] = useState("all")
-  const [showFavorites, setShowFavorites] = useState(false)
+  const [catalogFilter, setCatalogFilter] = useState<"all" | "favorites" | "recent">("all")
   const [openSettings, setOpenSettings] = useState<"language" | "theme" | null>(null)
   const [updateUrl, setUpdateUrl] = useState<string | null>(null)
   const [updateDismissed, setUpdateDismissed] = useState(false)
@@ -323,6 +351,14 @@ function App() {
       // Storage can be unavailable in private or restricted browser contexts.
     }
   }, [theme])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(recentOrgansStorageKey, JSON.stringify(recentOrganIds))
+    } catch {
+      // Recent models remain available for the current session.
+    }
+  }, [recentOrganIds])
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return
@@ -435,11 +471,28 @@ function App() {
         setSearch("")
         searchRef.current?.blur()
       }
+      if (event.key === "Escape" && focusMode) setFocusMode(false)
+      if (
+        event.key.toLowerCase() === "f" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        const target = event.target as HTMLElement | null
+        if (
+          target?.tagName !== "INPUT" &&
+          target?.tagName !== "TEXTAREA" &&
+          !target?.isContentEditable
+        ) {
+          event.preventDefault()
+          setFocusMode((active) => !active)
+        }
+      }
       if (event.key === "Escape") setOpenSettings(null)
     }
     window.addEventListener("keydown", handleShortcut)
     return () => window.removeEventListener("keydown", handleShortcut)
-  }, [search])
+  }, [focusMode, search])
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -463,6 +516,10 @@ function App() {
       if (organ) {
         setSelectedOrgan(organ)
         setSelectedStructureId(null)
+        setRecentOrganIds((current) => [
+          organ.id,
+          ...current.filter((id) => id !== organ.id),
+        ].slice(0, 6))
       }
     }
     window.addEventListener("popstate", handlePopState)
@@ -480,10 +537,13 @@ function App() {
         entry.id.includes(query)
       const matchesCategory =
         activeCategory === "all" || entry.category === activeCategory
-      const matchesFavorites = !showFavorites || favorites.has(entry.id)
-      return matchesSearch && matchesCategory && matchesFavorites
+      const matchesFavorites =
+        catalogFilter !== "favorites" || favorites.has(entry.id)
+      const matchesRecent =
+        catalogFilter !== "recent" || recentOrganIds.includes(entry.id)
+      return matchesSearch && matchesCategory && matchesFavorites && matchesRecent
     })
-  }, [activeCategory, favorites, locale, search, showFavorites])
+  }, [activeCategory, catalogFilter, favorites, locale, recentOrganIds, search])
 
   const currentModelState =
     modelState?.id === selectedOrgan.id && modelState.attempt === loadAttempt
@@ -512,6 +572,18 @@ function App() {
       : undefined
   const categories = [...new Set(anatomyCatalog.map(({ category }) => category))]
   const favoriteCount = favorites.size
+  const filteredStructures = useMemo(() => {
+    const query = structureSearch.trim().toLocaleLowerCase(locale)
+    return (organModel?.structures ?? []).filter((item) => {
+      if (!query) return true
+      const localizedName =
+        selectedOrgan.id === "heart" && heartLabels[item.id]
+          ? t(heartLabels[item.id])
+          : item.label
+      return [localizedName, item.label, item.group]
+        .some((value) => value.toLocaleLowerCase(locale).includes(query))
+    })
+  }, [locale, organModel, selectedOrgan.id, structureSearch, t])
 
   const selectOrgan = (entry: AnatomyEntry) => {
     const url = new URL(window.location.href)
@@ -521,6 +593,11 @@ function App() {
     }
     setSelectedOrgan(entry)
     setSelectedStructureId(null)
+    setStructureSearch("")
+    setRecentOrganIds((current) => [
+      entry.id,
+      ...current.filter((id) => id !== entry.id),
+    ].slice(0, 6))
   }
 
   const selectRandomOrgan = () => {
@@ -573,7 +650,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell" dir={direction}>
+    <div className={`app-shell${focusMode ? " is-focus-mode" : ""}`} dir={direction}>
       {onboardingStep && (
         <div className="onboarding-backdrop" role="presentation">
           <section className="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
@@ -850,17 +927,47 @@ function App() {
                     </option>
                   ))}
                 </select>
-                <button
-                  className={`favorite-filter${showFavorites ? " is-active" : ""}`}
-                  type="button"
-                  aria-pressed={showFavorites}
-                  onClick={() => setShowFavorites((active) => !active)}
-                >
-                  <Bookmark size={14} />
-                  {t("favorites")}
-                  {favoriteCount > 0 && <span>{formatNumber(favoriteCount)}</span>}
-                </button>
               </div>
+              <div className="catalog-tabs" role="group" aria-label={t("anatomicalPanel")}>
+                {([
+                  ["all", "allModels", anatomyCatalog.length],
+                  ["favorites", "favorites", favoriteCount],
+                  ["recent", "recentModels", recentOrganIds.length],
+                ] as const).map(([filter, label, count]) => (
+                  <button
+                    className={`catalog-tab${catalogFilter === filter ? " is-active" : ""}`}
+                    type="button"
+                    aria-pressed={catalogFilter === filter}
+                    key={filter}
+                    onClick={() => setCatalogFilter(filter)}
+                  >
+                    {filter === "recent" ? <History size={13} /> : filter === "favorites" ? <Bookmark size={13} /> : <Layers3 size={13} />}
+                    <span>{t(label)}</span>
+                    <small>{formatNumber(count)}</small>
+                  </button>
+                ))}
+              </div>
+              {recentOrganIds.length > 0 && catalogFilter !== "recent" && (
+                <div className="recent-models">
+                  <span className="recent-models-label"><History size={12} /> {t("recentModels")}</span>
+                  <div className="recent-models-list">
+                    {recentOrganIds.slice(0, 3).map((id) => {
+                      const recentOrgan = anatomyCatalog.find((entry) => entry.id === id)
+                      if (!recentOrgan) return null
+                      return (
+                        <button
+                          className={`recent-model-chip${selectedOrgan.id === id ? " is-selected" : ""}`}
+                          type="button"
+                          key={id}
+                          onClick={() => selectOrgan(recentOrgan)}
+                        >
+                          {recentOrgan.name[locale]}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="organ-list" role="listbox" aria-label={t("anatomicalPanel")}>
                 {filteredOrgans.map((entry) => {
                   const Icon = categoryIcons[entry.category]
@@ -897,7 +1004,7 @@ function App() {
                 {filteredOrgans.length === 0 && (
                   <div className="empty-state">
                     <Search size={18} />
-                    <p>{showFavorites && favorites.size === 0 ? t("noFavorites") : t("noMatches")}</p>
+                    <p>{catalogFilter === "favorites" && favorites.size === 0 ? t("noFavorites") : catalogFilter === "recent" && recentOrganIds.length === 0 ? t("recentEmpty") : t("noMatches")}</p>
                   </div>
                 )}
               </div>
@@ -915,6 +1022,16 @@ function App() {
                 </div>
                 <div className="viewer-actions">
                   <div className="viewer-actions-top">
+                    <button
+                      className={`focus-mode-button${focusMode ? " is-active" : ""}`}
+                      type="button"
+                      aria-label={focusMode ? t("exitFocusMode") : t("focusMode")}
+                      title={`${focusMode ? t("exitFocusMode") : t("focusMode")} (F)`}
+                      aria-pressed={focusMode}
+                      onClick={() => setFocusMode((active) => !active)}
+                    >
+                      {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                    </button>
                     <button
                       className="share-organ-button"
                       type="button"
@@ -1028,8 +1145,28 @@ function App() {
                   </div>
                 )}
                 {organModel && organModel.structures.length > 0 && (
-                  <div className="structure-list" role="list" aria-label={t("structures")}>
-                    {organModel.structures.map((item, index) => {
+                  <>
+                    <label className="structure-search">
+                      <Search size={14} aria-hidden="true" />
+                      <input
+                        aria-label={t("searchStructures")}
+                        placeholder={t("searchStructures")}
+                        value={structureSearch}
+                        onChange={(event) => setStructureSearch(event.currentTarget.value)}
+                      />
+                      {structureSearch && (
+                        <button
+                          type="button"
+                          aria-label={t("clearSearch")}
+                          onClick={() => setStructureSearch("")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </label>
+                    <div className="structure-list" role="list" aria-label={t("structures")}>
+                    {filteredStructures.map((item) => {
+                      const index = organModel.structures.findIndex(({ id }) => id === item.id)
                       const itemLabelKey = selectedOrgan.id === "heart"
                         ? heartLabels[item.id]
                         : undefined
@@ -1067,7 +1204,14 @@ function App() {
                         </button>
                       )
                     })}
+                    {filteredStructures.length === 0 && (
+                      <div className="structure-no-results">
+                        <Search size={16} />
+                        <span>{t("noStructureMatches")}</span>
+                      </div>
+                    )}
                   </div>
+                  </>
                 )}
               </div>
 
