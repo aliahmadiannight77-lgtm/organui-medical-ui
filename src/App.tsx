@@ -80,6 +80,7 @@ const themeStorageKey = "organui.theme"
 const favoriteStorageKey = "organui.favorites"
 const lastOrganStorageKey = "organui.lastOrgan"
 const recentOrgansStorageKey = "organui.recentOrgans"
+const quizBestScoreStorageKey = "organui.quizBestScore"
 const consentStorageKey = "organui.onboardingAccepted"
 const themeSwatches: Record<Theme, string> = {
   clinic: "#176f68",
@@ -246,6 +247,26 @@ function getStoredRecentOrgans(): string[] {
   }
 }
 
+function getStoredQuizBestScore(): number {
+  try {
+    const score = Number(window.localStorage.getItem(quizBestScoreStorageKey))
+    return Number.isSafeInteger(score) && score >= 0 ? score : 0
+  } catch {
+    return 0
+  }
+}
+
+function shuffle<T>(values: readonly T[]): T[] {
+  const shuffled = [...values]
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1))
+    const value = shuffled[index]
+    shuffled[index] = shuffled[swapIndex]
+    shuffled[swapIndex] = value
+  }
+  return shuffled
+}
+
 function organViewerCopy(locale: Locale) {
   const t = (key: MessageKey) => getMessage(locale, key)
   return {
@@ -293,6 +314,12 @@ function App() {
   const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null)
   const [structureSearch, setStructureSearch] = useState("")
   const [focusMode, setFocusMode] = useState(false)
+  const [quizActive, setQuizActive] = useState(false)
+  const [quizQuestionId, setQuizQuestionId] = useState<AnatomyEntry["id"] | null>(null)
+  const [quizChoiceIds, setQuizChoiceIds] = useState<AnatomyEntry["id"][]>([])
+  const [quizAnswerId, setQuizAnswerId] = useState<AnatomyEntry["id"] | null>(null)
+  const [quizScore, setQuizScore] = useState(0)
+  const [quizBestScore, setQuizBestScore] = useState(getStoredQuizBestScore)
   const [shareStatus, setShareStatus] = useState<"shareCopied" | "shareFailed" | null>(null)
   const [search, setSearch] = useState("")
   const [activeCategory, setActiveCategory] = useState("all")
@@ -359,6 +386,14 @@ function App() {
       // Recent models remain available for the current session.
     }
   }, [recentOrganIds])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(quizBestScoreStorageKey, String(quizBestScore))
+    } catch {
+      // The best score remains available for the current session.
+    }
+  }, [quizBestScore])
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return
@@ -472,6 +507,7 @@ function App() {
         searchRef.current?.blur()
       }
       if (event.key === "Escape" && focusMode) setFocusMode(false)
+      if (event.key === "Escape" && quizActive) setQuizActive(false)
       if (
         event.key.toLowerCase() === "f" &&
         !event.ctrlKey &&
@@ -492,7 +528,7 @@ function App() {
     }
     window.addEventListener("keydown", handleShortcut)
     return () => window.removeEventListener("keydown", handleShortcut)
-  }, [focusMode, search])
+  }, [focusMode, quizActive, search])
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -584,6 +620,9 @@ function App() {
         .some((value) => value.toLocaleLowerCase(locale).includes(query))
     })
   }, [locale, organModel, selectedOrgan.id, structureSearch, t])
+  const quizQuestion = quizQuestionId
+    ? anatomyCatalog.find(({ id }) => id === quizQuestionId) ?? null
+    : null
 
   const selectOrgan = (entry: AnatomyEntry) => {
     const url = new URL(window.location.href)
@@ -605,6 +644,33 @@ function App() {
     const choice = choices[Math.floor(Math.random() * choices.length)]
     if (!choice) throw new Error("The OrganUI anatomy catalog has no alternate model.")
     selectOrgan(choice)
+  }
+
+  const prepareQuizQuestion = () => {
+    const question = anatomyCatalog[Math.floor(Math.random() * anatomyCatalog.length)]
+    if (!question) throw new Error("The OrganUI anatomy catalog is empty.")
+    const distractors = shuffle(
+      anatomyCatalog.filter(({ id }) => id !== question.id),
+    ).slice(0, 3)
+    setQuizQuestionId(question.id)
+    setQuizChoiceIds(shuffle([question, ...distractors]).map(({ id }) => id))
+    setQuizAnswerId(null)
+  }
+
+  const startQuiz = () => {
+    setQuizScore(0)
+    prepareQuizQuestion()
+    setQuizActive(true)
+  }
+
+  const submitQuizAnswer = (id: AnatomyEntry["id"]) => {
+    if (quizAnswerId || !quizQuestion) return
+    setQuizAnswerId(id)
+    if (id === quizQuestion.id) {
+      const nextScore = quizScore + 1
+      setQuizScore(nextScore)
+      setQuizBestScore((bestScore) => Math.max(bestScore, nextScore))
+    }
   }
 
   const copyOrganLink = async () => {
@@ -651,6 +717,78 @@ function App() {
 
   return (
     <div className={`app-shell${focusMode ? " is-focus-mode" : ""}`} dir={direction}>
+      {quizActive && quizQuestion && (
+        <div
+          className="quiz-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setQuizActive(false)
+          }}
+        >
+          <section className="quiz-modal" role="dialog" aria-modal="true" aria-labelledby="quiz-title">
+            <header className="quiz-modal-header">
+              <span className="quiz-modal-icon"><Sparkles size={20} /></span>
+              <div>
+                <span className="quiz-eyebrow">{t("quizMode")}</span>
+                <h2 id="quiz-title">{t("quizQuestion")}</h2>
+              </div>
+              <button
+                className="quiz-close"
+                type="button"
+                aria-label={t("quizClose")}
+                onClick={() => setQuizActive(false)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <div className="quiz-scores">
+              <div><span>{t("quizScore")}</span><strong>{formatNumber(quizScore)}</strong></div>
+              <div><span>{t("quizBest")}</span><strong>{formatNumber(quizBestScore)}</strong></div>
+            </div>
+            <p className="quiz-description" dir="auto">{quizQuestion.description[locale]}</p>
+            <div className="quiz-options" role="group" aria-label={t("quizQuestion")}>
+              {quizChoiceIds.map((id) => {
+                const choice = anatomyCatalog.find((entry) => entry.id === id)
+                if (!choice) return null
+                const isCorrect = id === quizQuestion.id
+                const isSelected = id === quizAnswerId
+                const stateClass = quizAnswerId
+                  ? isCorrect
+                    ? " is-correct"
+                    : isSelected
+                      ? " is-wrong"
+                      : ""
+                  : ""
+                return (
+                  <button
+                    className={`quiz-option${stateClass}`}
+                    type="button"
+                    key={id}
+                    disabled={quizAnswerId !== null}
+                    onClick={() => submitQuizAnswer(id)}
+                  >
+                    <span>{choice.name[locale]}</span>
+                    {quizAnswerId && isCorrect && <Check size={17} aria-hidden="true" />}
+                    {quizAnswerId && isSelected && !isCorrect && <X size={17} aria-hidden="true" />}
+                  </button>
+                )
+              })}
+            </div>
+            {quizAnswerId && (
+              <div className={`quiz-feedback${quizAnswerId === quizQuestion.id ? " is-correct" : " is-wrong"}`} role="status" aria-live="polite">
+                <strong>
+                  {quizAnswerId === quizQuestion.id
+                    ? t("quizCorrect")
+                    : `${t("quizIncorrect")} ${quizQuestion.name[locale]}`}
+                </strong>
+                <button className="quiz-next" type="button" onClick={prepareQuizQuestion}>
+                  {t("quizNext")} <ArrowUpLeft size={15} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
       {onboardingStep && (
         <div className="onboarding-backdrop" role="presentation">
           <section className="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
@@ -877,7 +1015,13 @@ function App() {
               <h1>{t("heading")}</h1>
               <p>{t("subheading")}</p>
             </div>
-            <div className="educational-tag"><ShieldCheck size={16} /> {t("educational")}</div>
+            <div className="page-heading-actions">
+              <button className="quiz-launch-button" type="button" onClick={startQuiz}>
+                <Sparkles size={16} aria-hidden="true" />
+                {t("startQuiz")}
+              </button>
+              <div className="educational-tag"><ShieldCheck size={16} /> {t("educational")}</div>
+            </div>
           </section>
 
           <section className="metric-grid" aria-label={t("categories")}>
