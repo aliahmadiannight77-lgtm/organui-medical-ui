@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Capacitor, registerPlugin } from "@capacitor/core"
 import {
   Activity,
@@ -58,6 +58,7 @@ const AppUpdater = registerPlugin<{
   getVersion(): Promise<{ version: string; versionCode: number }>
   downloadAndInstall(options: { url: string }): Promise<{ status: "permission-required" | "downloading" | "install-opened" | "failed" }>
 }>("AppUpdater")
+const ClinicalCharts = lazy(() => import("@/components/clinical-charts"))
 
 function versionFromTag(tag: string): number[] {
   const parts = tag.match(/\d+(?:\.\d+)*/)?.[0].split(".").map(Number) ?? []
@@ -339,6 +340,9 @@ function organViewerCopy(locale: Locale, views: readonly OrganView[] = []) {
 function App() {
   const [locale, setLocale] = useState<Locale>(getStoredLocale)
   const [theme, setTheme] = useState<Theme>(getStoredTheme)
+  const [activeSection, setActiveSection] = useState<"anatomy" | "charts">(() =>
+    window.location.hash === "#clinical-charts" ? "charts" : "anatomy",
+  )
   const [onboardingStep, setOnboardingStep] = useState<"language" | "terms" | null>(() => {
     try {
       return window.localStorage.getItem(consentStorageKey) === "true" ? null : "language"
@@ -398,22 +402,32 @@ function App() {
   const ActiveOrgan = getAnatomyComponent(selectedOrgan)
 
   useEffect(() => {
+    const syncSection = () => {
+      setActiveSection(window.location.hash === "#clinical-charts" ? "charts" : "anatomy")
+    }
+    window.addEventListener("hashchange", syncSection)
+    return () => window.removeEventListener("hashchange", syncSection)
+  }, [])
+
+  useEffect(() => {
     document.documentElement.lang = locale === "zh" ? "zh-CN" : locale
     document.documentElement.dir = direction
     document.documentElement.dataset.theme = theme
-    document.title = t("documentTitle")
+    const title = activeSection === "charts" ? `${t("clinicalCharts")} · OrganUI` : t("documentTitle")
+    const description = activeSection === "charts" ? t("clinicalChartsDescription") : t("documentDescription")
+    document.title = title
     document.querySelector('meta[name="description"]')
-      ?.setAttribute("content", t("documentDescription"))
+      ?.setAttribute("content", description)
     document.querySelector('meta[property="og:title"]')
-      ?.setAttribute("content", t("documentTitle"))
+      ?.setAttribute("content", title)
     document.querySelector('meta[property="og:description"]')
-      ?.setAttribute("content", t("documentDescription"))
+      ?.setAttribute("content", description)
     try {
       window.localStorage.setItem(localeStorageKey, locale)
     } catch {
       // Storage can be unavailable in private or restricted browser contexts.
     }
-  }, [direction, locale, t, theme])
+  }, [activeSection, direction, locale, t, theme])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -918,10 +932,25 @@ function App() {
         </a>
 
         <div className="sidebar-label">{t("workspaceLabel")}</div>
-        <a className="sidebar-link is-active" href="#anatomy">
+        <a
+          className={`sidebar-link section-nav-link${activeSection === "anatomy" ? " is-active" : ""}`}
+          href="#anatomy"
+          aria-current={activeSection === "anatomy" ? "page" : undefined}
+          onClick={() => setActiveSection("anatomy")}
+        >
           <Activity size={18} />
           <span>{t("anatomy")}</span>
-          <span className="live-dot" aria-label={t("activeStatus")} />
+          {activeSection === "anatomy" && <span className="live-dot" aria-label={t("activeStatus")} />}
+        </a>
+        <a
+          className={`sidebar-link section-nav-link${activeSection === "charts" ? " is-active" : ""}`}
+          href="#clinical-charts"
+          aria-current={activeSection === "charts" ? "page" : undefined}
+          onClick={() => setActiveSection("charts")}
+        >
+          <HeartPulse size={18} />
+          <span>{t("clinicalCharts")}</span>
+          {activeSection === "charts" && <span className="live-dot" aria-label={t("activeStatus")} />}
         </a>
         <a className="sidebar-link" href="https://organui.com/docs/components/organs" target="_blank" rel="noreferrer">
           <HeartPulse size={18} />
@@ -957,10 +986,10 @@ function App() {
           <div className="breadcrumb">
             <span>{t("workspace")}</span>
             <span className="crumb-separator">/</span>
-            <strong>{t("anatomy")}</strong>
+            <strong>{activeSection === "charts" ? t("clinicalCharts") : t("anatomy")}</strong>
           </div>
           <div className="topbar-actions">
-            <label className="search-box">
+            {activeSection === "anatomy" && <label className="search-box">
               <Search size={16} />
               <input
                 ref={searchRef}
@@ -970,7 +999,7 @@ function App() {
                 onChange={(event) => setSearch(event.currentTarget.value)}
               />
               <kbd>/</kbd>
-            </label>
+            </label>}
             <div className="toolbar-settings" ref={settingsRef}>
               <div className="toolbar-popover-anchor">
                 <button
@@ -1064,6 +1093,11 @@ function App() {
         </header>
 
         <div className="page-content">
+        {activeSection === "charts" ? (
+          <Suspense fallback={<div className="organ-loading" role="status"><LoaderCircle size={23} className="loading-spinner" /><span>{t("loading")}</span></div>}>
+            <ClinicalCharts locale={locale} />
+          </Suspense>
+        ) : <>
           <section className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" /> {t("catalog")}</div>
@@ -1446,6 +1480,7 @@ function App() {
               {t("license")} <ArrowUpLeft size={14} />
             </a>
           </footer>
+        </>}
         </div>
       </main>
       {updateUrl && !updateDismissed && (
